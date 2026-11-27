@@ -73,9 +73,19 @@ The `1` after `cmd/` is the gateway's `deviceType` from the device list, not a c
 
 ### Answers arrive for requests you did not make
 
-The gateway publishes to the response topic of whichever client asked. But the plugin also subscribes to the gateway prefix, which is how a setpoint changed **in the NaviLink app or at the wall controller** reaches HomeKit in about a second without being polled for.
+The gateway publishes to the response topic of whichever client asked. But the plugin also subscribes to the gateway prefix. On an NCB-240E the answers arrive there, so a setpoint changed **in the NaviLink app or at the wall controller** reaches HomeKit in about a second without being polled for.
 
 This is why the plugin feels live, not laggy. It is worth not breaking.
+
+### Not every gateway answers on its prefix
+
+An NPE-240A2's gateway does not. Watched with a client subscribed to everything under `cmd/{dt}/navilink-{mac}/#` while the NaviLink app made changes, it showed the app's commands and the app's status requests, and **not one answer**: they went only to the app's session topic. Left alone, the plugin would see such a change at its next poll, up to `statusIntervalSec` later.
+
+What that client *can* see is the app's command itself. So the plugin also subscribes to `cmd/{dt}/navilink-{mac}/control/#`, which covers `control` and `control/weeklyschedule`. A command from any client but this one (told apart by `clientID`) is the cue to ask for status itself, three seconds after the last command in a burst. The command is not trusted as state: it says what the app asked for, and the status frame that follows says what the appliance did. On a gateway that does answer on its prefix this costs one redundant status request per change made in the app.
+
+That subscription is separate and not fatal. A policy that refused it would lose only this, with a warning saying changes made in the app will appear at the next poll.
+
+A command ends in the same segment as some answers: the app writes `control/weeklyschedule`, and the schedule answer is `res/weeklyschedule`. Answers are therefore recognised only directly under `res/`. Anything under `control` is a command, never an answer.
 
 ## The request envelope
 

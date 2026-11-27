@@ -22,8 +22,13 @@
  * Both are subscribed. Measured against an NCB-240E: the answers arrived on
  * the gateway prefix, not the session prefix. Relying on the session prefix
  * alone would produce a plugin that connects cleanly, subscribes successfully
- * and then waits forever. So both are taken, and a frame is matched on its
+ * and then waits forever. So both are taken, and an answer is matched on its
  * last path segment, not on an exact topic.
+ *
+ * An NPE-240A2's gateway is the opposite case: its answers go only to the
+ * client that asked, so a change made in the NaviLink app never arrives here
+ * as an answer at all. The app's *command* does, on the gateway prefix, which
+ * is what {@link GatewayTopics.commandSubscriptions} is for.
  */
 
 /** Everything needed to address one gateway. */
@@ -63,6 +68,16 @@ export interface GatewayTopics {
    * must not be put at risk by it.
    */
   scheduleSubscriptions: readonly string[]
+  /**
+   * Every command any client sends this gateway, the NaviLink app included.
+   *
+   * Watched so a change made in the app reaches HomeKit promptly on gateways
+   * that answer only the client that asked; see {@link classifyTopic} and
+   * `docs/PROTOCOL.md`. Kept out of {@link subscriptions} and subscribed
+   * separately for the same reason as {@link scheduleSubscriptions}: it is an
+   * improvement, and a policy that refused it must not stop the session.
+   */
+  commandSubscriptions: readonly string[]
   /** The gateway's own last-will topic, announcing an app coming or going. */
   appConnection: string
 }
@@ -80,6 +95,7 @@ export type FrameKind =
   | 'controlfail'
   | 'connection'
   | 'weeklyschedule'
+  | 'command'
   | 'other'
 
 /** Build the gateway prefix. */
@@ -111,6 +127,8 @@ export function buildTopics(identity: TopicIdentity): GatewayTopics {
     // the requester's own session topic: a capture watching the whole gateway
     // prefix saw the app's read and never saw the reply. Both are taken for
     // the same reason as above.
+    // `#` matches `control` itself as well as `control/weeklyschedule`.
+    commandSubscriptions: [`${gateway}control/#`],
     scheduleSubscriptions: [
       `${gateway}res/weeklyschedule`,
       `${session}weeklyschedule`,
@@ -133,25 +151,42 @@ export function buildTopics(identity: TopicIdentity): GatewayTopics {
   }
 }
 
+/** The frame kinds that only ever arrive as an answer, under `res/`. */
+const ANSWER_KINDS: ReadonlySet<FrameKind> = new Set<FrameKind>([
+  'channelinfo',
+  'channelstatus',
+  'controlfail',
+  'weeklyschedule',
+])
+
 /**
- * Classify an inbound topic by its last segment.
+ * Classify an inbound topic.
  *
- * Deliberately not an exact match against the subscribed list. The two
- * prefixes produce two topics per frame kind, a gateway can answer on either,
- * and matching exactly would mean a frame arriving on the unexpected prefix is
- * silently dropped. That looks exactly like an appliance that has stopped
- * reporting.
+ * An answer is matched on its last segment, and deliberately not against the
+ * subscribed list. The two prefixes produce two topics per frame kind, a
+ * gateway can answer on either, and matching exactly would mean a frame
+ * arriving on the unexpected prefix is silently dropped. That looks exactly
+ * like an appliance that has stopped reporting.
+ *
+ * But only directly under `res/`. A command another client sends, such as
+ * the NaviLink app writing `control/weeklyschedule`, ends in the same word as
+ * the schedule answer. Read by its last segment alone, the app's write would
+ * pass for the appliance's answer, and could be taken as the schedule a write
+ * of ours is built from. So anything under `control` is a `command`, and an
+ * answer kind anywhere but directly under `res/` is not an answer.
  */
 export function classifyTopic(topic: string): FrameKind {
-  const last = topic.slice(topic.lastIndexOf('/') + 1)
-  switch (last) {
-    case 'channelinfo':
-    case 'channelstatus':
-    case 'controlfail':
-    case 'connection':
-    case 'weeklyschedule':
-      return last
-    default:
-      return 'other'
+  const segments = topic.split('/')
+  const last = segments[segments.length - 1] ?? ''
+  if (last === 'connection' && !segments.includes('res')) {
+    return 'connection'
   }
+  if (segments[segments.length - 2] === 'res') {
+    return ANSWER_KINDS.has(last as FrameKind) ? last as FrameKind : 'other'
+  }
+  const control = segments.indexOf('control')
+  if (control !== -1 && control >= segments.length - 2 && !segments.includes('res')) {
+    return 'command'
+  }
+  return 'other'
 }

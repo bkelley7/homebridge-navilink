@@ -62,6 +62,8 @@ function build(overrides: {
   devices?: readonly ResolvedDevice[]
   statusIntervalSec?: number
   metrics?: SessionMetrics
+  /** Topics the fake broker refuses to subscribe. */
+  refuse?: string[]
 } = {}): Built {
   const log = fakeLogger()
   const rest = overrides.rest ?? fakeRest()
@@ -77,6 +79,7 @@ function build(overrides: {
     rest: rest.rest,
     createConnection: (options) => {
       connection = new FakeConnection(options)
+      connection.refuseSubscriptions = [...(overrides.refuse ?? [])]
       return connection.asConnection()
     },
     now: () => now,
@@ -899,6 +902,141 @@ describe('the recirculation schedule', () => {
     const built = await ready()
     expect(() => answer(built)).not.toThrow()
     expect(published(built, topics.scheduleControl)).toHaveLength(0)
+    await built.session.stop()
+  })
+})
+
+describe('a change made by another client', () => {
+  const topics = buildTopics(IDENTITY)
+  const appCommand = {
+    clientID: 'NAVILINK-APP',
+    request: { command: Command.DHW_TEMPERATURE, control: { channelNumber: 1, mode: 'DHWTemperature', param: [120] } },
+  }
+
+  async function ready(overrides: Parameters<typeof build>[0] = {}): Promise<Built> {
+    const built = await started(overrides)
+    built.connection.deliverChannelInfo()
+    built.connection.deliverChannelStatus()
+    await drain()
+    return built
+  }
+
+  const statusRequests = (built: Built): number => built.connection.published
+    .filter((entry) => entry.topic === topics.statusRequest).length
+
+  async function stopWithFakeTimers(built: Built): Promise<void> {
+    const stopping = built.session.stop()
+    jest.advanceTimersByTime(100)
+    await stopping
+  }
+
+  it('watches every command sent to the gateway, in its own subscription', async () => {
+    const built = await ready()
+    expect(built.connection.subscribed).toContain(`cmd/1/navilink-${MAC}/control/#`)
+    expect(topics.subscriptions).not.toContain(`cmd/1/navilink-${MAC}/control/#`)
+    await built.session.stop()
+  })
+
+  it('asks for status shortly after the app sends a command, not at once', async () => {
+    jest.useFakeTimers({ doNotFake: ['nextTick'] })
+    const built = await ready()
+    const before = statusRequests(built)
+
+    built.connection.deliver(topics.control, appCommand)
+    await jest.advanceTimersByTimeAsync(2_000)
+    expect(statusRequests(built)).toBe(before)
+
+    await jest.advanceTimersByTimeAsync(1_500)
+    expect(statusRequests(built)).toBe(before + 1)
+    await stopWithFakeTimers(built)
+  })
+
+  it('answers a burst of commands with one status request', async () => {
+    jest.useFakeTimers({ doNotFake: ['nextTick'] })
+    const built = await ready()
+    const before = statusRequests(built)
+
+    for (let press = 0; press < 3; press += 1) {
+      built.connection.deliver(topics.control, appCommand)
+      await jest.advanceTimersByTimeAsync(1_000)
+    }
+    await jest.advanceTimersByTimeAsync(5_000)
+    expect(statusRequests(built)).toBe(before + 1)
+    await stopWithFakeTimers(built)
+  })
+
+  it("treats the app's schedule write the same way", async () => {
+    jest.useFakeTimers({ doNotFake: ['nextTick'] })
+    const built = await ready()
+    const before = statusRequests(built)
+    built.connection.deliver(topics.scheduleControl, {
+      clientID: 'NAVILINK-APP',
+      request: { command: Command.WEEKLY_SCHEDULE_CONTROL, control: { channelNumber: 1, weeklyControl: 2, weeklyScheduleList: [] } },
+    })
+    await jest.advanceTimersByTimeAsync(4_000)
+    expect(statusRequests(built)).toBe(before + 1)
+    await stopWithFakeTimers(built)
+  })
+
+  it('ignores its own commands coming back, which already ask for status themselves', async () => {
+    jest.useFakeTimers({ doNotFake: ['nextTick'] })
+    const built = await ready()
+    const before = statusRequests(built)
+    built.connection.deliver(topics.control, { ...appCommand, clientID: built.connection.options.clientId })
+    await jest.advanceTimersByTimeAsync(10_000)
+    expect(statusRequests(built)).toBe(before)
+    await stopWithFakeTimers(built)
+  })
+
+  it('sends nothing after shutdown, even with a refresh pending', async () => {
+    jest.useFakeTimers({ doNotFake: ['nextTick'] })
+    const built = await ready()
+    built.connection.deliver(topics.control, appCommand)
+    const before = built.connection.published.length
+    await stopWithFakeTimers(built)
+    await jest.advanceTimersByTimeAsync(10_000)
+    expect(built.connection.published).toHaveLength(before)
+  })
+
+  it('carries on without it when the broker refuses the command topics', async () => {
+    const built = await ready({ refuse: [`cmd/1/navilink-${MAC}/control/#`] })
+    expect(built.observed.length).toBeGreaterThan(0)
+    expect(built.log.calls.some((line) => line.startsWith('warn')
+      && line.includes('changes made in the NaviLink app will appear at the next status poll'))).toBe(true)
+    await built.session.stop()
+  })
+
+  it("never takes the app's schedule write for the appliance's schedule answer", async () => {
+    // The app writes to control/weeklyschedule; the answer is res/weeklyschedule.
+    // Read by the last segment alone, the app's write, which is itself a
+    // valid-looking schedule, would satisfy our read and become our write.
+    const scheduleFrame = require('../fixtures/npe-240a2.weeklyschedule.json') as unknown
+    const infoFrame = require('../fixtures/ncb-240e.channelinfo.json') as {
+      response: { channelInfo: { channelList: { channel: Record<string, unknown> }[] } }
+    }
+    const pumpInfo = structuredClone(infoFrame)
+    pumpInfo.response.channelInfo.channelList[0]!.channel.onDemandUse = 3
+    const built = await started({ devices: [{ ...device, recirculationSchedule: true }] })
+    built.connection.deliver(`cmd/1/navilink-${MAC}/res/channelinfo`, pumpInfo)
+    built.connection.deliverChannelStatus()
+    await drain()
+
+    const writes = (): number => built.connection.published
+      .filter((entry) => entry.topic === topics.scheduleControl).length
+    const writing = built.session.publishRecirculationSchedule(DEVICE_ID, false)
+    await drain()
+
+    const appsOwnWrite = {
+      clientID: 'NAVILINK-APP',
+      request: { command: Command.WEEKLY_SCHEDULE_CONTROL, control: { channelNumber: 1, weeklyControl: 1, weeklyScheduleList: [] } },
+    }
+    built.connection.deliver(topics.scheduleControl, appsOwnWrite)
+    await drain()
+    expect(writes()).toBe(0)
+
+    built.connection.deliver(`cmd/1/navilink-${MAC}/res/weeklyschedule`, scheduleFrame)
+    await writing
+    expect(writes()).toBe(1)
     await built.session.stop()
   })
 })

@@ -111,6 +111,14 @@ describe('responseTopic', () => {
   })
 })
 
+describe('the command watch', () => {
+  it('covers both control topics in one filter, kept out of the required subscriptions', () => {
+    const topics = buildTopics(identity)
+    expect(topics.commandSubscriptions).toEqual([`${GATEWAY}control/#`])
+    expect(topics.subscriptions).not.toContain(`${GATEWAY}control/#`)
+  })
+})
+
 describe('classifyTopic', () => {
   it('reads a frame the same way on either prefix', () => {
     // Matching exactly would drop a frame that arrived on the unexpected
@@ -130,6 +138,24 @@ describe('classifyTopic', () => {
   it('recognises the weekly-schedule answer on either prefix', () => {
     expect(classifyTopic(`${GATEWAY}res/weeklyschedule`)).toBe('weeklyschedule')
     expect(classifyTopic('cmd/1/200000/100000/client/res/weeklyschedule')).toBe('weeklyschedule')
+  })
+
+  it("reads another client's command as a command, on either control topic", () => {
+    expect(classifyTopic(`${GATEWAY}control`)).toBe('command')
+    expect(classifyTopic(`${GATEWAY}control/weeklyschedule`)).toBe('command')
+  })
+
+  it("never reads the app's schedule write as the appliance's schedule answer", () => {
+    // Same last segment. Only the answer is under res/.
+    expect(classifyTopic(`${GATEWAY}control/weeklyschedule`)).not.toBe('weeklyschedule')
+    expect(classifyTopic(`${GATEWAY}res/weeklyschedule`)).toBe('weeklyschedule')
+  })
+
+  it('does not read a request as its answer', () => {
+    // Another client's status request ends in the same word as the answer.
+    expect(classifyTopic(`${GATEWAY}status/channelstatus`)).toBe('other')
+    expect(classifyTopic(`${GATEWAY}status/weeklyschedule`)).toBe('other')
+    expect(classifyTopic(`${GATEWAY}status/start`)).toBe('other')
   })
 
   it('ignores a frame kind nobody here has needed rather than treating it as a fault', () => {

@@ -460,6 +460,7 @@ class NaviLinkSession {
                 controlLockedUntil: 0,
                 scheduleBusy: false,
                 scheduleWaiter: undefined,
+                foreignRefresh: undefined,
             });
         }
         for (const mac of wanted) {
@@ -588,7 +589,32 @@ class NaviLinkSession {
             .flatMap((gateway) => gateway.topics.subscriptions)
             .map((topic) => ({ topic, qos: 1 }));
         await connection.subscribe(topics);
+        await this.subscribeOptional(connection, [...this.gateways.values()].flatMap((gateway) => gateway.topics.commandSubscriptions), 'changes made in the NaviLink app will appear at the next status poll');
         await this.subscribeSchedule(connection);
+    }
+    /**
+     * Subscribe to topics the session can do without.
+     *
+     * A separate SUBSCRIBE, so a refusal names these topics and nothing else,
+     * and not fatal, unlike the status topics. Returns whether it was granted.
+     * A refusal that took the connection down is rethrown: that is not a
+     * refusal the session can carry on from.
+     */
+    async subscribeOptional(connection, topics, consequence) {
+        if (topics.length === 0) {
+            return false;
+        }
+        try {
+            await connection.subscribe(topics.map((topic) => ({ topic, qos: 1 })));
+            return true;
+        }
+        catch (error) {
+            if (!connection.isConnected) {
+                throw error;
+            }
+            this.log.warn(`${(0, utils_1.describeError)(error)}; ${consequence}`);
+            return false;
+        }
     }
     /**
      * Subscribe to the weekly-schedule answers, only if a switch needs them.
@@ -604,19 +630,7 @@ class NaviLinkSession {
         if (!this.options.devices.some((device) => device.recirculationSchedule)) {
             return;
         }
-        const topics = [...this.gateways.values()]
-            .flatMap((gateway) => gateway.topics.scheduleSubscriptions)
-            .map((topic) => ({ topic, qos: 1 }));
-        try {
-            await connection.subscribe(topics);
-            this.scheduleSubscribed = true;
-        }
-        catch (error) {
-            if (!connection.isConnected) {
-                throw error;
-            }
-            this.log.warn(`recirculation schedule unavailable: ${(0, utils_1.describeError)(error)}`);
-        }
+        this.scheduleSubscribed = await this.subscribeOptional(connection, [...this.gateways.values()].flatMap((gateway) => gateway.topics.scheduleSubscriptions), 'recirculation schedule unavailable');
     }
     handleConnectionClosed(from, error) {
         if (this.connection !== from) {
@@ -739,6 +753,9 @@ class NaviLinkSession {
             case 'weeklyschedule':
                 this.handleWeeklySchedule(gateway, frame);
                 return;
+            case 'command':
+                this.handleCommand(gateway, frame);
+                return;
             case 'connection':
                 this.log.debug(`${this.nameFor(gateway.listed.macAddress)}: gateway connection event`);
                 return;
@@ -811,6 +828,56 @@ class NaviLinkSession {
         }
         gateway.scheduleWaiter = undefined;
         waiter.resolve(frame);
+    }
+    /**
+     * A command some client sent this gateway, seen on its control topic.
+     *
+     * Our own come back too, and are ignored by `clientID`: those already ask
+     * for status themselves. Anyone else's (the NaviLink app, in practice) is the
+     * one sign this plugin gets of a change it did not make, on a gateway that
+     * answers only the client that asked. So it asks for status itself, once,
+     * shortly after the last command in a burst. Nothing in the command is
+     * trusted as state: it says what was asked for, and the status frame says
+     * what the appliance did.
+     */
+    handleCommand(gateway, frame) {
+        const envelope = frame;
+        if (envelope.clientID === this.clientId) {
+            return;
+        }
+        const channel = envelope.request?.control?.channelNumber;
+        const pending = gateway.foreignRefresh;
+        if (pending !== undefined) {
+            clearTimeout(pending.timer);
+        }
+        let channels = pending?.channels ?? new Set();
+        if (typeof channel === 'number' && Number.isInteger(channel) && channels !== 'all') {
+            channels.add(channel);
+        }
+        else {
+            // A command that does not name a channel could have changed any of them.
+            channels = 'all';
+        }
+        const timer = setTimeout(() => {
+            gateway.foreignRefresh = undefined;
+            void this.refreshAfterCommand(gateway, channels);
+        }, settings_1.FOREIGN_COMMAND_REFRESH_MS);
+        timer.unref?.();
+        gateway.foreignRefresh = { timer, channels };
+        this.log.debug(`${this.nameFor(gateway.listed.macAddress)}: command from another client; refreshing`);
+    }
+    /** Ask for status on the channels another client's commands touched. */
+    async refreshAfterCommand(gateway, channels) {
+        const known = [...gateway.infoByChannel.keys()];
+        const targets = channels === 'all' ? known : known.filter((channel) => channels.has(channel));
+        for (const channelNumber of targets) {
+            try {
+                await this.requestStatus(gateway, channelNumber);
+            }
+            catch (error) {
+                this.log.debug(`status request after another client's command failed: ${(0, utils_1.describeError)(error)}`);
+            }
+        }
     }
     handleChannelInfo(gateway, frame) {
         const channels = (0, channel_1.parseChannelInfo)(frame);
@@ -990,6 +1057,12 @@ class NaviLinkSession {
         this.refreshTimer.unref?.();
     }
     clearTimers() {
+        for (const gateway of this.gateways.values()) {
+            if (gateway.foreignRefresh !== undefined) {
+                clearTimeout(gateway.foreignRefresh.timer);
+                gateway.foreignRefresh = undefined;
+            }
+        }
         if (this.statusTimer !== undefined) {
             clearInterval(this.statusTimer);
             this.statusTimer = undefined;

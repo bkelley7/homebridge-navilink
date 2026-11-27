@@ -245,6 +245,15 @@ export declare class NaviLinkSession {
     private buildConnection;
     private subscribeAll;
     /**
+     * Subscribe to topics the session can do without.
+     *
+     * A separate SUBSCRIBE, so a refusal names these topics and nothing else,
+     * and not fatal, unlike the status topics. Returns whether it was granted.
+     * A refusal that took the connection down is rethrown: that is not a
+     * refusal the session can carry on from.
+     */
+    private subscribeOptional;
+    /**
      * Subscribe to the weekly-schedule answers, only if a switch needs them.
      *
      * A separate SUBSCRIBE, and not fatal, unlike the status topics. These have
@@ -301,6 +310,20 @@ export declare class NaviLinkSession {
      * not this read's answer.
      */
     private handleWeeklySchedule;
+    /**
+     * A command some client sent this gateway, seen on its control topic.
+     *
+     * Our own come back too, and are ignored by `clientID`: those already ask
+     * for status themselves. Anyone else's (the NaviLink app, in practice) is the
+     * one sign this plugin gets of a change it did not make, on a gateway that
+     * answers only the client that asked. So it asks for status itself, once,
+     * shortly after the last command in a burst. Nothing in the command is
+     * trusted as state: it says what was asked for, and the status frame says
+     * what the appliance did.
+     */
+    private handleCommand;
+    /** Ask for status on the channels another client's commands touched. */
+    private refreshAfterCommand;
     private handleChannelInfo;
     private handleChannelStatus;
     private emit;
