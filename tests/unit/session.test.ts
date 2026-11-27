@@ -722,7 +722,7 @@ describe('an unexpected drop', () => {
 })
 
 describe('the recirculation schedule', () => {
-  const scheduleFrame = require('../fixtures/npe2.weeklyschedule.json') as {
+  const scheduleFrame = require('../fixtures/npe-240a2.weeklyschedule.json') as {
     response: { weeklySchedule: { channelNumber: number; channel: { weeklySchdList: unknown[] } } }
   }
   const infoFrame = require('../fixtures/ncb-240e.channelinfo.json') as {

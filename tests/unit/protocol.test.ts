@@ -27,7 +27,7 @@ import {
 } from '../../src/api/protocol'
 import { parseWeeklySchedule, type ScheduleDay } from '../../src/api/schedule'
 import { buildTopics, responseTopic } from '../../src/api/topics'
-import scheduleFrame from '../fixtures/npe2.weeklyschedule.json'
+import scheduleFrame from '../fixtures/npe-240a2.weeklyschedule.json'
 
 const context: RequestContext = {
   macAddress: 'a1b2c3d4e5f6',

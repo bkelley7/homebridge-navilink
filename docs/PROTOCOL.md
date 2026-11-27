@@ -166,7 +166,7 @@ An NPE2 is set, on the heater, to one of eight recirculation modes. Captured in 
 
 So `onDemandUse` is not a plain flag on this family: `1` is a HotButton, `3` a pump the heater runs itself, `2` none. `panelDipSwitchInfo` distinguishes internal from external.
 
-**Always, Intelligent and Weekly cannot be told apart.** Captured in each, `channelinfo` and the `weeklyschedule` answer are identical field for field, and `channelstatus` differs only in live readings. In Intelligent the schedule answer still carries the user's own schedule, not a learned one, and the NaviLink app shows nothing different either. The plugin therefore offers the schedule switch wherever `onDemandUse` is `3` and says in its description that it is meaningful in Weekly.
+**Always, Intelligent and Weekly cannot be told apart.** Captured in each, `channelinfo` is identical apart from `DHWUse`, which read `1` only in the Internal Always capture, taken while water was flowing; `channelstatus` differs only in live readings; and the `weeklyschedule` answer, captured in the three External settings, is identical field for field. In Intelligent the schedule answer still carries the user's own schedule, not a learned one, and the NaviLink app shows nothing different either. The plugin therefore offers the schedule switch wherever `onDemandUse` is `3` and says in its description that it is meaningful in Weekly.
 | `errorCode`, `subErrorCode` | Per unit, inside `unitInfo.unitStatusList` |
 
 Note that `avg*` fields are the channel average across units, while `current*` inside each unit entry is that unit's own reading. On a single-unit appliance they agree.
@@ -248,4 +248,4 @@ The frame names no command, and `sessionID` does not survive the round trip inta
 - **Commissioning and DIP-switch settings.** Present in `channelinfo`, read-only here, and not something a home-automation plugin should offer
 - **`device/firmware/info`.** Answers 403 on the test account. Firmware comes from `device/info` instead
 
-Fixtures recorded from an NCB-240E, and a weekly-schedule answer from an NPE2, are in [`tests/fixtures/`](../tests/fixtures/), pseudonymised. See [`scripts/README.md`](../scripts/README.md) for how to record and publish one safely.
+Fixtures recorded from an NCB-240E and an NPE-240A2 (family NPE2) are in [`tests/fixtures/`](../tests/fixtures/), pseudonymised. See [`scripts/README.md`](../scripts/README.md) for how to record and publish one safely.

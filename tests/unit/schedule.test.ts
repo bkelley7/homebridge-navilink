@@ -10,7 +10,7 @@
  */
 
 import { parseWeeklySchedule, type ScheduleDay } from '../../src/api/schedule'
-import scheduleFrame from '../fixtures/npe2.weeklyschedule.json'
+import scheduleFrame from '../fixtures/npe-240a2.weeklyschedule.json'
 
 type Frame = typeof scheduleFrame
 
