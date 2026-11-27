@@ -57,6 +57,10 @@ build/
 tests/fixtures/raw/
 *.map.json
 
+# Local experiments that send control commands. The published scripts never
+# do; anything that does stays on the machine that ran it.
+scripts/local/
+
 # Never commit a credential file. The scripts read the account from the
 # environment or prompt for it; neither writes one, but a hand-made one here
 # would be one keystroke from a public repository.

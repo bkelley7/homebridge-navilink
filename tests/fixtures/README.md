@@ -8,6 +8,9 @@ Recorded responses from a real installation, with every identifying value replac
 | --- | --- |
 | `ncb-240e.channelinfo.json` | An NCB-240E (NG) combi, gateway firmware 4352, on a single-appliance account |
 | `ncb-240e.channelstatus.json` | The same appliance, idle: hot water enabled, space heating enabled, nothing firing |
+| `npe2.weeklyschedule.json` | The `res/weeklyschedule` answer to a `0x01000006` read, from an NPE2 tankless heater (`unitType: 11`, `deviceType: 2`) with scheduled recirculation enabled (`weeklyControl: 1`) |
+
+The NPE2 schedule keeps its recorded shape exactly: seven days listed 1 to 7, two slots on days 1 and 7 and six on the others, alternating on and off, with `totalDayCount`. The **times** have been changed. A recirculation schedule is a fair map of when a household is at home, which is not something a fixture needs to publish.
 
 The appliance is worth describing, because several of its readings are only meaningful in context. It has **no recirculation pump** (`onDemandUse` and `recirculationUse` both read `2`) and **no outdoor sensor** (`outdoorTemperature` reads `0`), which is what makes it the right fixture for testing that absent hardware is detected rather than reported as zero. It reports in **Fahrenheit** (`temperatureType: 2`), which is the harder of the two scales to convert for HomeKit.
 

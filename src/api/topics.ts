@@ -48,8 +48,21 @@ export interface GatewayTopics {
   statusRequest: string
   /** Where a control command goes. */
   control: string
+  /** Where a weekly-schedule read goes. */
+  scheduleRequest: string
+  /** Where a weekly-schedule write goes: the schedule and its enable flag together. */
+  scheduleControl: string
   /** Everything to subscribe to, in one list. */
   subscriptions: readonly string[]
+  /**
+   * The weekly-schedule answer topics.
+   *
+   * Kept out of {@link subscriptions} and subscribed only when the
+   * recirculation-schedule switch is configured. A refused subscription is
+   * fatal to the session, and an account that never asked for this feature
+   * must not be put at risk by it.
+   */
+  scheduleSubscriptions: readonly string[]
   /** The gateway's own last-will topic, announcing an app coming or going. */
   appConnection: string
 }
@@ -61,7 +74,13 @@ export interface GatewayTopics {
  * here has needed yet, and an unrecognised one should be ignored quietly
  * rather than logged as a fault on every arrival.
  */
-export type FrameKind = 'channelinfo' | 'channelstatus' | 'controlfail' | 'connection' | 'other'
+export type FrameKind =
+  | 'channelinfo'
+  | 'channelstatus'
+  | 'controlfail'
+  | 'connection'
+  | 'weeklyschedule'
+  | 'other'
 
 /** Build the gateway prefix. */
 function gatewayPrefix(identity: TopicIdentity): string {
@@ -86,6 +105,16 @@ export function buildTopics(identity: TopicIdentity): GatewayTopics {
     start: `${gateway}status/start`,
     statusRequest: `${gateway}status/channelstatus`,
     control: `${gateway}control`,
+    scheduleRequest: `${gateway}status/weeklyschedule`,
+    scheduleControl: `${gateway}control/weeklyschedule`,
+    // Unlike the status frames, the schedule answer has been observed only on
+    // the requester's own session topic: a capture watching the whole gateway
+    // prefix saw the app's read and never saw the reply. Both are taken for
+    // the same reason as above.
+    scheduleSubscriptions: [
+      `${gateway}res/weeklyschedule`,
+      `${session}weeklyschedule`,
+    ],
     subscriptions: [
       // The gateway prefix first, because that is where answers actually
       // arrive, and because it is the path a change made elsewhere reaches us
@@ -120,6 +149,7 @@ export function classifyTopic(topic: string): FrameKind {
     case 'channelstatus':
     case 'controlfail':
     case 'connection':
+    case 'weeklyschedule':
       return last
     default:
       return 'other'

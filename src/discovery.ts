@@ -33,6 +33,7 @@ import {
   familyOf,
   formatFamily,
   hasDomesticHotWater,
+  hasRecirculationPumpMode,
   hasUsableHeatingLoop,
   isFlagOn,
   parseChannelInfo,
@@ -514,6 +515,7 @@ function describeChannel(input: {
       // `recirculationUse` is a pump on a timer; both are driven by the same
       // command, and an installation can have one without the other.
       recirculation: isFlagOn(channel.raw.onDemandUse) || isFlagOn(channel.raw.recirculationUse),
+      recirculationSchedule: hasRecirculationPumpMode(channel.raw),
       outdoorSensor: isFlagOn(channel.raw.outdoorTempSensorUse),
     },
   }
@@ -544,6 +546,7 @@ function describeListedGateway(input: {
       dhw: false,
       heating: false,
       recirculation: false,
+      recirculationSchedule: false,
       outdoorSensor: false,
     },
   }

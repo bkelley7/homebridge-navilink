@@ -54,6 +54,7 @@ import {
   PowerAccessory,
   ProbeAccessory,
   RecirculationAccessory,
+  RecirculationScheduleAccessory,
   SpaceHeatingAccessory,
   type AccessoryHost,
   type AccessoryInit,
@@ -469,6 +470,8 @@ export class NaviLinkPlatform implements DynamicPlatformPlugin, AccessoryHost {
         return new PowerAccessory(init)
       case 'recirculation':
         return new RecirculationAccessory(init)
+      case 'recirculationSchedule':
+        return new RecirculationScheduleAccessory(init)
       case 'fault':
         return new FaultAccessory(init)
       default:
@@ -652,6 +655,19 @@ export class NaviLinkPlatform implements DynamicPlatformPlugin, AccessoryHost {
           what: 'a recirculation command',
           build: (input) => onDemandControl({ ...input, on }),
         })
+      },
+      // Not through `send`: this is a read followed by a write, built from what
+      // the read returned, so the session owns the whole sequence. The same
+      // two gates apply.
+      setRecirculationSchedule: async (on) => {
+        if (this.options.readOnly) {
+          throw new ControlRejectedError('readOnly; a recirculation schedule change not sent')
+        }
+        const session = this.session
+        if (session === undefined) {
+          throw new ControlRejectedError('session not running')
+        }
+        await session.publishRecirculationSchedule(deviceId, on)
       },
     }
   }

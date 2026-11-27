@@ -146,6 +146,7 @@ function describe(device) {
       heating: false,
       power: false,
       recirculation: false,
+      recirculationSchedule: false,
       fault: false,
       temperatureSensors: false,
       outdoorSensor: false,

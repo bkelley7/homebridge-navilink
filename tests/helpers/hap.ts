@@ -274,6 +274,7 @@ export interface ControlCalls {
   dhwSetpoint: number[]
   heatSetpoint: number[]
   recirculation: boolean[]
+  recirculationSchedule: boolean[]
 }
 
 /** Everything a test needs to drive one accessory. */
@@ -302,6 +303,7 @@ const defaultDevice: ResolvedDevice = {
   heating: true,
   power: true,
   recirculation: true,
+  recirculationSchedule: true,
   fault: true,
   temperatureSensors: true,
   outdoorSensor: true,
@@ -334,6 +336,7 @@ export function harness(overrides: {
     dhwSetpoint: [],
     heatSetpoint: [],
     recirculation: [],
+    recirculationSchedule: [],
   }
   const optimistic: Partial<ChannelObservation>[] = []
   let observation = overrides.observation
@@ -356,6 +359,7 @@ export function harness(overrides: {
     setDomesticHotWaterSetpoint: (native) => record(control.dhwSetpoint, native),
     setHeatingSetpoint: (native) => record(control.heatSetpoint, native),
     setRecirculation: (on) => record(control.recirculation, on),
+    setRecirculationSchedule: (on) => record(control.recirculationSchedule, on),
   }
 
   const hap = fakeHap()
@@ -443,6 +447,9 @@ export function observation(
     heatReturn: 97,
     recirculationEquipped: true,
     recirculationOn: false,
+    recirculationScheduleOn: true,
+    recirculationScheduleKnown: true,
+    recirculationScheduleSupported: true,
     readings: { errorCode: 0, subErrorCode: 0 },
     observedAt: 1_700_000_000_000,
     ...overrides,

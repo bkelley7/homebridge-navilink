@@ -123,6 +123,8 @@ export declare class NaviLinkSession {
     private liveWasDown;
     /** True when the current wait ended because this plugin closed the socket. */
     private lastCloseWasExpected;
+    /** True once the weekly-schedule answer topics are subscribed on this connection. */
+    private scheduleSubscribed;
     constructor(options: NaviLinkSessionOptions);
     /** Register a handler for fresh state. */
     onObservation(listener: ObservationListener): void;
@@ -165,6 +167,42 @@ export declare class NaviLinkSession {
      */
     publishControl(deviceId: string, spec: ControlSpec): Promise<void>;
     /**
+     * Make recirculation follow its weekly schedule, or run all the time.
+     *
+     * The protocol has no flag-only command: the write carries the whole week
+     * (see `api/schedule.ts`). So this reads the schedule from the appliance
+     * first, refuses unless it parses exactly, and writes it back with only
+     * the flag changed. Never a remembered copy: the schedule may have been
+     * edited in the NaviLink app since, and writing an old copy back would
+     * silently undo that edit.
+     *
+     * One at a time per gateway, so two quick presses cannot interleave a read
+     * of one with the write of the other.
+     */
+    publishRecirculationSchedule(deviceId: string, on: boolean): Promise<void>;
+    /** The gateway and connection for a control, or why there is none. */
+    private controllable;
+    /** Space control commands per gateway, then count this one. */
+    private awaitControlSlot;
+    /**
+     * Ask for status right after a control.
+     *
+     * A PUBACK only means the broker has it. Confirmation that the appliance
+     * acted is a status frame, and asking for one now closes the loop in a
+     * second or two rather than at the next poll. The appliance's own
+     * post-control frame has been observed carrying the pre-control value, so
+     * this deliberately asks again rather than trusting it. A failed ask must
+     * not fail the HomeKit write: the command was already accepted.
+     */
+    private confirmControl;
+    /**
+     * Read one channel's weekly schedule, or throw saying why it cannot be trusted.
+     *
+     * Every failure is a {@link ControlRejectedError} ending in "nothing sent",
+     * because each one is the reason a schedule write did not happen.
+     */
+    private readWeeklySchedule;
+    /**
      * Sign in, connect, and keep doing so.
      *
      * One loop rather than a web of callbacks, so the order of operations is
@@ -206,6 +244,16 @@ export declare class NaviLinkSession {
     private openConnection;
     private buildConnection;
     private subscribeAll;
+    /**
+     * Subscribe to the weekly-schedule answers, only if a switch needs them.
+     *
+     * A separate SUBSCRIBE, and not fatal, unlike the status topics. These have
+     * been granted on the one account that has tried them; if another account's
+     * policy refuses them, the schedule switch says so on use and everything
+     * else carries on, rather than an opt-in feature taking the whole session
+     * down with it.
+     */
+    private subscribeSchedule;
     private handleConnectionClosed;
     private waitForSessionEnd;
     /** Stop trying, and say why exactly once. */
@@ -244,6 +292,15 @@ export declare class NaviLinkSession {
      * stops sending rather than hammering a channel that is refusing.
      */
     private handleControlFailure;
+    /**
+     * A weekly-schedule answer.
+     *
+     * Only ever consumed by a schedule read in flight; nothing about the
+     * schedule is kept between switch presses (see
+     * {@link publishRecirculationSchedule}). An answer for another channel is
+     * not this read's answer.
+     */
+    private handleWeeklySchedule;
     private handleChannelInfo;
     private handleChannelStatus;
     private emit;

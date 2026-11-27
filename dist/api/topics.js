@@ -50,6 +50,16 @@ function buildTopics(identity) {
         start: `${gateway}status/start`,
         statusRequest: `${gateway}status/channelstatus`,
         control: `${gateway}control`,
+        scheduleRequest: `${gateway}status/weeklyschedule`,
+        scheduleControl: `${gateway}control/weeklyschedule`,
+        // Unlike the status frames, the schedule answer has been observed only on
+        // the requester's own session topic: a capture watching the whole gateway
+        // prefix saw the app's read and never saw the reply. Both are taken for
+        // the same reason as above.
+        scheduleSubscriptions: [
+            `${gateway}res/weeklyschedule`,
+            `${session}weeklyschedule`,
+        ],
         subscriptions: [
             // The gateway prefix first, because that is where answers actually
             // arrive, and because it is the path a change made elsewhere reaches us
@@ -83,6 +93,7 @@ function classifyTopic(topic) {
         case 'channelstatus':
         case 'controlfail':
         case 'connection':
+        case 'weeklyschedule':
             return last;
         default:
             return 'other';

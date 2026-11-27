@@ -46,8 +46,21 @@ export interface GatewayTopics {
     statusRequest: string;
     /** Where a control command goes. */
     control: string;
+    /** Where a weekly-schedule read goes. */
+    scheduleRequest: string;
+    /** Where a weekly-schedule write goes: the schedule and its enable flag together. */
+    scheduleControl: string;
     /** Everything to subscribe to, in one list. */
     subscriptions: readonly string[];
+    /**
+     * The weekly-schedule answer topics.
+     *
+     * Kept out of {@link subscriptions} and subscribed only when the
+     * recirculation-schedule switch is configured. A refused subscription is
+     * fatal to the session, and an account that never asked for this feature
+     * must not be put at risk by it.
+     */
+    scheduleSubscriptions: readonly string[];
     /** The gateway's own last-will topic, announcing an app coming or going. */
     appConnection: string;
 }
@@ -58,7 +71,7 @@ export interface GatewayTopics {
  * here has needed yet, and an unrecognised one should be ignored quietly
  * rather than logged as a fault on every arrival.
  */
-export type FrameKind = 'channelinfo' | 'channelstatus' | 'controlfail' | 'connection' | 'other';
+export type FrameKind = 'channelinfo' | 'channelstatus' | 'controlfail' | 'connection' | 'weeklyschedule' | 'other';
 /** The response topic a request nominates for its answer. */
 export declare function responseTopic(identity: TopicIdentity, kind: FrameKind): string;
 /** Build every topic one session needs for one gateway. */

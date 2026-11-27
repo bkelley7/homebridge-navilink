@@ -142,6 +142,12 @@
               "default": false,
               "description": "Starts the on-demand hot water recirculation pump, so hot water reaches the tap without running it first. The appliance runs the pump for a fixed period and then stops; the switch turns itself off when that happens. Only for appliances with a pump fitted and commissioned."
             },
+            "recirculationSchedule": {
+              "title": "Recirculation Schedule Switch",
+              "type": "boolean",
+              "default": false,
+              "description": "The NaviLink app's scheduled-recirculation toggle, as a switch. On: recirculation follows the weekly schedule set in the app. Off: it recirculates all the time. For a heater whose recirculation is set to Internal or External with Weekly; it disables itself if recirculation is None or HotButton. The heater does not report Always, Intelligent or Weekly to the cloud, so only turn this on if yours is set to Weekly. The schedule itself is never edited; each change reads it from the appliance and writes it back unchanged, and sends nothing if it cannot be read exactly."
+            },
             "fault": {
               "title": "Fault Sensor",
               "type": "boolean",

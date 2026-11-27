@@ -60,11 +60,16 @@ Two prefixes, and which one a message uses is not arbitrary.
 ```
 cmd/1/navilink-a1b2c3d4e5f6/status/start            channel info request
 cmd/1/navilink-a1b2c3d4e5f6/status/channelstatus    status request
-cmd/1/navilink-a1b2c3d4e5f6/control                 every control command
+cmd/1/navilink-a1b2c3d4e5f6/control                 every control command but one
+cmd/1/navilink-a1b2c3d4e5f6/status/weeklyschedule   weekly schedule request
+cmd/1/navilink-a1b2c3d4e5f6/control/weeklyschedule  weekly schedule write (see below)
 cmd/1/200000/100000/{clientId}/res/channelinfo      channel descriptions
 cmd/1/200000/100000/{clientId}/res/channelstatus    state
 cmd/1/200000/100000/{clientId}/res/controlfail      a refused command
+cmd/1/200000/100000/{clientId}/res/weeklyschedule   the weekly schedule
 ```
+
+The `1` after `cmd/` is the gateway's `deviceType` from the device list, not a constant. The NCB-240E's gateway reports `1`; an NPE2's reports `2`.
 
 ### Answers arrive for requests you did not make
 
@@ -107,6 +112,7 @@ Two commands.
 | --- | --- | --- |
 | Channel info | `0x01000001` (16777217) | `res/channelinfo` |
 | Channel status | `0x01000004` (16777220) | `res/channelstatus` |
+| Weekly schedule | `0x01000006` (16777222) | `res/weeklyschedule`, on the requester's session topic only |
 
 **Order matters.** `channelinfo` carries `temperatureType`. Without it a status frame cannot be decoded at all: every temperature in it is ambiguous by a factor of two. The plugin asks for `channelinfo` first and treats a status frame for an undescribed channel as a prompt to ask again.
 
@@ -145,6 +151,22 @@ So the plugin requires three things to agree before it exposes a heating thermos
 | `avgSupplyTemp`, `avgReturnTemp` | Heating flow and return |
 | `powerStatus`, `heatStatus` | Power, and whether space heating is enabled. `heatStatus` is not a burner-firing signal; no field on the verified frame distinguishes "heating is on" from "the burner is firing" |
 | `onDemandUseFlag` | Recirculation running now |
+| `weeklyControl` | Recirculation follows the weekly schedule (`1`) or runs all the time (`2`). The NaviLink app's schedule toggle; confirmed on an NPE2 by flipping it and diffing captures. Reported in every recirculation setting, so it says nothing about whether a schedule applies |
+
+### Recirculation settings, as an NPE2 reports them
+
+An NPE2 is set, on the heater, to one of eight recirculation modes. Captured in each, two `channelinfo` fields change and nothing else does:
+
+| Setting on the heater | `onDemandUse` | `panelDipSwitchInfo` |
+| --- | --- | --- |
+| None | 2 | 0 |
+| Internal: Always, Intelligent or Weekly | 3 | 1 |
+| External: Always, Intelligent or Weekly | 3 | 2 |
+| External: HotButton | 1 | 0 |
+
+So `onDemandUse` is not a plain flag on this family: `1` is a HotButton, `3` a pump the heater runs itself, `2` none. `panelDipSwitchInfo` distinguishes internal from external.
+
+**Always, Intelligent and Weekly cannot be told apart.** Captured in each, `channelinfo` and the `weeklyschedule` answer are identical field for field, and `channelstatus` differs only in live readings. In Intelligent the schedule answer still carries the user's own schedule, not a learned one, and the NaviLink app shows nothing different either. The plugin therefore offers the schedule switch wherever `onDemandUse` is `3` and says in its description that it is meaningful in Weekly.
 | `errorCode`, `subErrorCode` | Per unit, inside `unitInfo.unitStatusList` |
 
 Note that `avg*` fields are the channel average across units, while `current*` inside each unit entry is that unit's own reading. On a single-unit appliance they agree.
@@ -160,6 +182,7 @@ Published to `cmd/{deviceType}/navilink-{mac}/control`, with `responseTopic` set
 | Hot water setpoint | `0x02000003` (33554435) | `DHWTemperature` | `[value]` |
 | Heating setpoint | `0x02000004` (33554436) | `heatTemperature` | `[value]` |
 | Recirculation | `0x02000005` (33554437) | `onDemand` | `[1]` on, `[2]` off, `[3]` warm up |
+| Weekly schedule and its enable flag | `0x02000006` (33554438) | none | none; see below |
 | Recirculation setpoint | `0x02000007` (33554439) | `recirculation` | `[value]` (not implemented) |
 
 The high byte is the class: `0x01` reads, `0x02` writes. The low byte is an index into an enumeration that survived a protocol generation. The pre-MQTT TCP implementation numbered the same operations 1 through 7 in the same order.
@@ -171,6 +194,32 @@ The high byte is the class: `0x01` reads, `0x02` writes. The low byte is an inde
 ### `param` is always an array
 
 Even for a single scalar. The gateway parses the field as a list and rejects a bare number.
+
+### The schedule toggle is written with the whole schedule
+
+Sniffed from the NaviLink app on an NPE2. Flipping the app's scheduled-recirculation toggle publishes this to `control/weeklyschedule`, not to `control`, with no `mode` and no `param`:
+
+```json
+"request": {
+  "additionalValue": "…", "command": 33554438, "deviceType": 2, "macAddress": "…",
+  "control": {
+    "channelNumber": 1,
+    "weeklyControl": 2,
+    "weeklyScheduleList": [
+      { "day": 7, "schdCnt": 2, "schdList": [
+        { "num": 1, "hh": 6, "mm": 0, "flag": 1 },
+        { "num": 2, "hh": 23, "mm": 0, "flag": 2 } ] },
+      "… days 6 to 1 …"
+    ]
+  }
+}
+```
+
+`flag` is `1` for "on at this time" and `2` for "off". The app sends every day, every time, even when only the toggle changed. **There is no flag-only form**, so a client that wants to flip the toggle must send the schedule as well, and a schedule it got wrong replaces the user's week.
+
+So the plugin never sends one it remembered or built. It reads the schedule (`0x01000006`, `request.status: { channelNumber }`), refuses unless the answer is exactly seven distinct days with matching slot counts and in-range times, and writes it back with only `weeklyControl` changed. The read answer and the write spell the list differently: `weeklySchdList` with `totalDayCount`, days 1 to 7, on the way in; `weeklyScheduleList`, days 7 to 1, on the way out. The plugin writes the app's spelling and order. See `src/api/schedule.ts`.
+
+The answer to the read was never seen on the gateway prefix, even by a client subscribed to `cmd/{dt}/navilink-{mac}/#`. It arrives on the session topic the read nominates. The schedule topics are subscribed only when the switch is configured, in their own SUBSCRIBE, so an account whose policy refused them would lose only this switch.
 
 ### Setpoints encode exactly as they decode
 
@@ -194,9 +243,9 @@ The frame names no command, and `sessionID` does not survive the round trip inta
 
 ## What this plugin does not use
 
-- **Weekly schedules.** `0x02000006` exists. The NaviLink app does this properly and HomeKit has no vocabulary for it
+- **Editing weekly schedules.** `0x02000006` is used only to flip `weeklyControl`, carrying the schedule back exactly as read. Changing the schedule itself is left to the NaviLink app, which does it properly; HomeKit has no vocabulary for it
 - **Energy and water usage.** `accumulatedGasUsage` and `DHWFlowRate` are present on the wire. They are not copied onto the observation and are not exposed; the Home app renders neither well
 - **Commissioning and DIP-switch settings.** Present in `channelinfo`, read-only here, and not something a home-automation plugin should offer
 - **`device/firmware/info`.** Answers 403 on the test account. Firmware comes from `device/info` instead
 
-Fixtures recorded from an NCB-240E are in [`tests/fixtures/`](../tests/fixtures/), pseudonymised. See [`scripts/README.md`](../scripts/README.md) for how to record and publish one safely.
+Fixtures recorded from an NCB-240E, and a weekly-schedule answer from an NPE2, are in [`tests/fixtures/`](../tests/fixtures/), pseudonymised. See [`scripts/README.md`](../scripts/README.md) for how to record and publish one safely.

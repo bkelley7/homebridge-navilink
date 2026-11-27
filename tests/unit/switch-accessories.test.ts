@@ -16,6 +16,7 @@ import { FaultAccessory } from '../../src/devices/fault-accessory'
 import { PowerAccessory } from '../../src/devices/power-accessory'
 import { ProbeAccessory } from '../../src/devices/probe-accessory'
 import { RecirculationAccessory } from '../../src/devices/recirculation-accessory'
+import { RecirculationScheduleAccessory } from '../../src/devices/recirculation-schedule-accessory'
 import { ControlRejectedError } from '../../src/utils'
 import {
   characteristics,
@@ -197,6 +198,151 @@ describe('the recirculation switch', () => {
     built.failNextControl(new Error('the appliance is not connected'))
     await built.service('Switch').getCharacteristic(characteristics.On).write(true)
     await settle()
+    expect(built.service('Switch').lastValue(characteristics.On)).toBe(false)
+  })
+})
+
+describe('the recirculation schedule switch', () => {
+  function build(overrides: Parameters<typeof harness>[0] = {}): {
+    built: Harness
+    accessory: RecirculationScheduleAccessory
+  } {
+    const built = harness({
+      kind: 'recirculationSchedule',
+      displayName: 'Boiler Recirculation Schedule',
+      observation: observation(),
+      ...overrides,
+    })
+    return { built, accessory: new RecirculationScheduleAccessory(initFrom(built)) }
+  }
+
+  it('reads on while recirculation follows the schedule, as the app shows it', () => {
+    const { built } = build({ observation: observation({ recirculationScheduleOn: true }) })
+    expect(built.service('Switch').getCharacteristic(characteristics.On).read()).toBe(true)
+  })
+
+  it('reads off while recirculation runs all the time', () => {
+    const { built } = build({ observation: observation({ recirculationScheduleOn: false }) })
+    expect(built.service('Switch').getCharacteristic(characteristics.On).read()).toBe(false)
+  })
+
+  it('switches to always-on', async () => {
+    const { built } = build()
+    await built.service('Switch').getCharacteristic(characteristics.On).write(false)
+    await settle()
+    expect(built.control.recirculationSchedule).toEqual([false])
+    expect(built.optimistic).toEqual([{ recirculationScheduleOn: false }])
+    expect(built.log.calls).toContain('info Boiler Recirculation Schedule: RECIRCULATE ALWAYS')
+  })
+
+  it('switches back to the schedule', async () => {
+    const { built } = build({ observation: observation({ recirculationScheduleOn: false }) })
+    await built.service('Switch').getCharacteristic(characteristics.On).write(true)
+    await settle()
+    expect(built.control.recirculationSchedule).toEqual([true])
+    expect(built.log.calls).toContain('info Boiler Recirculation Schedule: RECIRCULATE ON SCHEDULE')
+  })
+
+  it('sends nothing when it is already in the requested state, since every write rewrites the week', async () => {
+    const { built } = build()
+    await built.service('Switch').getCharacteristic(characteristics.On).write(true)
+    await settle()
+    expect(built.control.recirculationSchedule).toEqual([])
+  })
+
+  it('works on an appliance the pump check reads as having no pump', async () => {
+    // The NPE2 case: onDemandUse 3 reads as "no pump", weeklyControl works.
+    const { built } = build({
+      observation: observation({ recirculationEquipped: false, recirculationScheduleOn: true }),
+    })
+    expect(built.service('Switch').getCharacteristic(characteristics.On).read()).toBe(true)
+    await built.service('Switch').getCharacteristic(characteristics.On).write(false)
+    await settle()
+    expect(built.control.recirculationSchedule).toEqual([false])
+  })
+
+  it('reports No Response on a heater set to None or HotButton, where no schedule applies', () => {
+    const { built } = build({ observation: observation({ recirculationScheduleSupported: false }) })
+    expect(() => built.service('Switch').getCharacteristic(characteristics.On).read())
+      .toThrow(FakeHapStatusError)
+  })
+
+  it('sends nothing on a heater set to None or HotButton, and says why once', async () => {
+    const unsupported = observation({ recirculationScheduleSupported: false })
+    const { built, accessory } = build({ observation: unsupported })
+    accessory.applyObservation(unsupported, 'startup')
+    accessory.applyObservation(unsupported, 'push')
+    await expect(built.service('Switch').getCharacteristic(characteristics.On).write(false))
+      .rejects.toBeInstanceOf(FakeHapStatusError)
+    expect(built.control.recirculationSchedule).toEqual([])
+    const warned = built.log.calls.filter((line) => line.includes('not in a scheduled pump mode'))
+    expect(warned).toHaveLength(1)
+  })
+
+  it('comes back when the heater is set to a pump mode again, and warns afresh if it leaves', () => {
+    const { built, accessory } = build()
+    accessory.applyObservation(observation({ recirculationScheduleSupported: false }), 'push')
+    accessory.applyObservation(observation({ recirculationScheduleOn: false }), 'push')
+    expect(built.service('Switch').lastValue(characteristics.On)).toBe(false)
+    accessory.applyObservation(observation({ recirculationScheduleSupported: false }), 'push')
+    const warned = built.log.calls.filter((line) => line.includes('not in a scheduled pump mode'))
+    expect(warned).toHaveLength(2)
+  })
+
+  it('reports No Response when the appliance never reports the schedule flag', () => {
+    const { built } = build({ observation: observation({ recirculationScheduleKnown: false }) })
+    expect(() => built.service('Switch').getCharacteristic(characteristics.On).read())
+      .toThrow(FakeHapStatusError)
+  })
+
+  it('says once that no schedule is reported, however many frames arrive', () => {
+    const unknown = observation({ recirculationScheduleKnown: false })
+    const { built, accessory } = build({ observation: unknown })
+    accessory.applyObservation(unknown, 'startup')
+    accessory.applyObservation(unknown, 'push')
+    const warned = built.log.calls.filter((line) => line.includes('no recirculation schedule reported'))
+    expect(warned).toHaveLength(1)
+  })
+
+  it('refuses a write when the flag is unknown, rather than guessing', async () => {
+    const { built } = build({ observation: observation({ recirculationScheduleKnown: false }) })
+    await expect(built.service('Switch').getCharacteristic(characteristics.On).write(false))
+      .rejects.toBeInstanceOf(FakeHapStatusError)
+    expect(built.control.recirculationSchedule).toEqual([])
+  })
+
+  it('refuses a write before the appliance has said anything', async () => {
+    const { built } = build({ observation: undefined })
+    await expect(built.service('Switch').getCharacteristic(characteristics.On).write(false))
+      .rejects.toBeInstanceOf(FakeHapStatusError)
+    expect(built.control.recirculationSchedule).toEqual([])
+  })
+
+  it('declines in read-only and springs back', async () => {
+    const { built } = build({ readOnly: true })
+    const on = built.service('Switch').getCharacteristic(characteristics.On)
+    await on.write(false)
+    await settle()
+    expect(built.control.recirculationSchedule).toEqual([])
+    expect(built.service('Switch').lastValue(characteristics.On)).toBe(true)
+    expect(built.log.calls.some((line) => line.includes('readOnly; write ignored'))).toBe(true)
+  })
+
+  it('springs back and says why when the schedule could not be read exactly', async () => {
+    const { built } = build()
+    built.failNextControl(new ControlRejectedError('weekly schedule did not arrive; nothing sent'))
+    await built.service('Switch').getCharacteristic(characteristics.On).write(false)
+    await settle()
+    expect(built.service('Switch').lastValue(characteristics.On)).toBe(true)
+    expect(built.optimistic).toEqual([])
+    expect(built.log.calls).toContain(
+      'warn Boiler Recirculation Schedule: schedule change failed: weekly schedule did not arrive; nothing sent',
+    )
+  })
+
+  it('follows a change made in the NaviLink app', () => {
+    const { built, accessory } = build()
+    accessory.applyObservation(observation({ recirculationScheduleOn: false }), 'push')
     expect(built.service('Switch').lastValue(characteristics.On)).toBe(false)
   })
 })

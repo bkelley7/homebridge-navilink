@@ -262,6 +262,51 @@ describe('decodeChannel', () => {
     expect(decoded.recirculationOn).toBe(true)
   })
 
+  it('reads the recirculation schedule flag: 1 follows the schedule, 2 runs always', () => {
+    // Confirmed on an NPE2 by flipping the NaviLink app's toggle and diffing
+    // two captures: nothing else changed.
+    const on = decodeChannel({ info, status: { channelNumber: 1, raw: { ...status.raw, weeklyControl: 1 } } })!
+    const off = decodeChannel({ info, status: { channelNumber: 1, raw: { ...status.raw, weeklyControl: 2 } } })!
+
+    expect(on.recirculationScheduleOn).toBe(true)
+    expect(on.recirculationScheduleKnown).toBe(true)
+    expect(off.recirculationScheduleOn).toBe(false)
+    expect(off.recirculationScheduleKnown).toBe(true)
+  })
+
+  it('treats a missing or zero schedule flag as unknown, not as off', () => {
+    const zero = decodeChannel({ info, status: { channelNumber: 1, raw: { ...status.raw, weeklyControl: 0 } } })!
+    const { weeklyControl: _omitted, ...rest } = status.raw
+    const absent = decodeChannel({ info, status: { channelNumber: 1, raw: rest } })!
+
+    expect(zero.recirculationScheduleKnown).toBe(false)
+    expect(absent.recirculationScheduleKnown).toBe(false)
+  })
+
+  it('reads the schedule flag independently of the pump-fitted flags', () => {
+    // An NPE2 on schedule reports onDemandUse 3 and recirculationUse 2, which
+    // the pump check reads as "no pump". The schedule flag must not care.
+    const npe2 = { channelNumber: 1, raw: { ...info.raw, unitType: 11, onDemandUse: 3, recirculationUse: 2 } }
+    const decoded = decodeChannel({ info: npe2, status: { channelNumber: 1, raw: { ...status.raw, weeklyControl: 1 } } })!
+
+    expect(decoded.recirculationEquipped).toBe(false)
+    expect(decoded.recirculationScheduleKnown).toBe(true)
+    expect(decoded.recirculationScheduleOn).toBe(true)
+  })
+
+  it.each([
+    // Captured from an NPE2 in each recirculation setting it offers.
+    ['None', 2, false],
+    ['External: HotButton', 1, false],
+    ['Internal or External: Always, Intelligent or Weekly', 3, true],
+  ])('supports the schedule switch for %s: onDemandUse %i', (_setting, onDemandUse, supported) => {
+    const described = { channelNumber: 1, raw: { ...info.raw, onDemandUse } }
+    // weeklyControl reads 1 in every one of those settings, so it decides nothing.
+    const decoded = decodeChannel({ info: described, status: { channelNumber: 1, raw: { ...status.raw, weeklyControl: 1 } } })!
+
+    expect(decoded.recirculationScheduleSupported).toBe(supported)
+  })
+
   it('surfaces a fault code', () => {
     const faulted = {
       channelNumber: 1,

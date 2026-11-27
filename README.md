@@ -18,6 +18,7 @@ Scheduling, weekly programmes and commissioning stay in the NaviLink app, which 
 - **Heating thermostat:** the space-heating flow temperature. This is the boiler's water temperature
 - **Power switch:** on and off, with switching *off* refused by default because it stops central heating
 - **Recirculation switch:** starts the on-demand pump, so hot water reaches the tap without running it first. Only offered where a pump is fitted
+- **Recirculation schedule switch:** the NaviLink app's schedule toggle, for a heater whose recirculation is set to Weekly. On follows your weekly schedule, off recirculates all the time. The schedule itself is left exactly as it is
 - **Fault sensor:** a contact sensor that opens and logs on an error code, so HomeKit can notify you
 - **Temperature sensors:** hot water in and out, heating flow and return, and the optional outdoor probe
 - **Push, not polling.** A change at the wall controller or in the NaviLink app reaches HomeKit in about a second. A rejected password is never retried

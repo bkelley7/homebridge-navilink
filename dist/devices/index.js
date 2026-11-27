@@ -30,4 +30,5 @@ __exportStar(require("./host"), exports);
 __exportStar(require("./power-accessory"), exports);
 __exportStar(require("./probe-accessory"), exports);
 __exportStar(require("./recirculation-accessory"), exports);
+__exportStar(require("./recirculation-schedule-accessory"), exports);
 __exportStar(require("./thermostat-accessory"), exports);

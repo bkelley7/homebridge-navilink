@@ -127,10 +127,15 @@ describe('classifyTopic', () => {
     expect(classifyTopic(`${GATEWAY}connection`)).toBe('connection')
   })
 
+  it('recognises the weekly-schedule answer on either prefix', () => {
+    expect(classifyTopic(`${GATEWAY}res/weeklyschedule`)).toBe('weeklyschedule')
+    expect(classifyTopic('cmd/1/200000/100000/client/res/weeklyschedule')).toBe('weeklyschedule')
+  })
+
   it('ignores a frame kind nobody here has needed rather than treating it as a fault', () => {
     // The gateway publishes several types this plugin has no use for, and
     // logging each arrival as an error would bury everything that matters.
-    expect(classifyTopic(`${GATEWAY}res/weeklyschedule`)).toBe('other')
+    expect(classifyTopic(`${GATEWAY}res/energyusage`)).toBe('other')
     expect(classifyTopic(`${GATEWAY}res/channelstatus/extra`)).toBe('other')
     expect(classifyTopic('')).toBe('other')
     expect(classifyTopic('/')).toBe('other')

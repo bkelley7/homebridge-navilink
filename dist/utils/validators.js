@@ -271,6 +271,7 @@ function validateDevice(input) {
         heating: device.heating === true,
         power: device.power === true,
         recirculation: device.recirculation === true,
+        recirculationSchedule: device.recirculationSchedule === true,
         fault: device.fault === true,
         temperatureSensors: device.temperatureSensors === true,
         outdoorSensor: device.outdoorSensor === true,
@@ -383,6 +384,13 @@ function resolveAccessories(devices, warnings, accessoryPrefix = '') {
                 kind: 'recirculation',
                 deviceId: device.id,
                 name: nameOf(device, 'Recirculation'),
+            });
+        }
+        if (device.recirculationSchedule) {
+            accessories.push({
+                kind: 'recirculationSchedule',
+                deviceId: device.id,
+                name: nameOf(device, 'Recirculation Schedule'),
             });
         }
         if (device.fault) {

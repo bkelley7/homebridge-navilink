@@ -46,6 +46,14 @@
     { key: 'heating', label: 'Heating thermostat', requires: 'heating' },
     { key: 'power', label: 'Power switch' },
     { key: 'recirculation', label: 'Recirculation switch', requires: 'recirculation' },
+    // Offered where recirculation is a self-running pump (`onDemandUse: 3`),
+    // internal or external. Not for None or HotButton. The heater's Always,
+    // Intelligent and Weekly settings cannot be told apart from the cloud.
+    {
+      key: 'recirculationSchedule',
+      label: 'Recirculation schedule switch (on: follow schedule, off: always). For a heater set to Weekly',
+      requires: 'recirculationSchedule',
+    },
     { key: 'fault', label: 'Fault sensor' },
     { key: 'temperatureSensors', label: 'Temperature sensors (flow, return, in, out)' },
     { key: 'outdoorSensor', label: 'Outdoor temperature', requires: 'outdoorSensor' },
@@ -56,6 +64,7 @@
     dhw: 'this appliance does not heat domestic hot water',
     heating: 'this appliance has no space-heating loop',
     recirculation: 'no recirculation pump is fitted',
+    recirculationSchedule: 'recirculation is set to None or HotButton on the heater',
     outdoorSensor: 'no outdoor sensor is fitted',
   }
 
@@ -149,6 +158,7 @@
           dhw: device.dhw !== false,
           heating: device.heating === true,
           recirculation: device.recirculation === true,
+          recirculationSchedule: device.recirculationSchedule === true,
           outdoorSensor: device.outdoorSensor === true,
         },
         known: false,
@@ -159,6 +169,7 @@
         heating: device.heating === true,
         power: device.power === true,
         recirculation: device.recirculation === true,
+        recirculationSchedule: device.recirculationSchedule === true,
         fault: device.fault === true,
         temperatureSensors: device.temperatureSensors === true,
         outdoorSensor: device.outdoorSensor === true,
