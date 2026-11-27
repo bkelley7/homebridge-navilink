@@ -45,13 +45,13 @@
     { key: 'dhw', label: 'Hot water thermostat', requires: 'dhw' },
     { key: 'heating', label: 'Heating thermostat', requires: 'heating' },
     { key: 'power', label: 'Power switch' },
-    { key: 'recirculation', label: 'Recirculation switch', requires: 'recirculation' },
+    { key: 'recirculation', label: 'On-demand Recirculation switch (Hot Button)', requires: 'recirculation' },
     // Offered where recirculation is a self-running pump (`onDemandUse: 3`),
     // internal or external. Not for None or HotButton. The heater's Always,
     // Intelligent and Weekly settings cannot be told apart from the cloud.
     {
       key: 'recirculationSchedule',
-      label: 'Recirculation schedule switch (on: follow schedule, off: always). For a heater set to Weekly',
+      label: 'Recirculation schedule switch (on: follow schedule, off: always). For a heater set for scheduled recirculation',
       requires: 'recirculationSchedule',
     },
     { key: 'fault', label: 'Fault sensor' },
@@ -63,7 +63,7 @@
   const UNAVAILABLE = {
     dhw: 'this appliance does not heat domestic hot water',
     heating: 'this appliance has no space-heating loop',
-    recirculation: 'no recirculation pump is fitted',
+    recirculation: 'recirculation is not set to HotButton on the heater',
     recirculationSchedule: 'recirculation is set to None or HotButton on the heater',
     outdoorSensor: 'no outdoor sensor is fitted',
   }
