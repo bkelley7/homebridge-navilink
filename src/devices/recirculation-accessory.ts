@@ -87,9 +87,7 @@ export class RecirculationAccessory extends BaseAccessory {
         this.host.noteOptimisticWrite(this.deviceId, { recirculationOn: wantOn })
         this.logAction(wantOn ? 'RECIRCULATE' : 'RECIRCULATE OFF')
       } catch (error) {
-        this.host.log.warn(
-          `${forLog(this.displayName)}: recirculation failed: ${describeError(error)}`,
-        )
+        this.warnWriteFailure(`recirculation failed: ${describeError(error)}`)
         this.restore()
       }
     })
@@ -101,8 +99,8 @@ export class RecirculationAccessory extends BaseAccessory {
   ): void {
     this.isEquipped = observation.recirculationEquipped
     if (!observation.recirculationEquipped) {
+      // `readOn` refuses while no pump is fitted, so the tile is No Response.
       this.warnNotEquipped()
-      this.markUnavailable()
       return
     }
     this.publish(this.service, this.host.hap.Characteristic.On, observation.recirculationOn)

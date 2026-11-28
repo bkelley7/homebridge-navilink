@@ -56,8 +56,9 @@ export class SpaceHeatingAccessory extends ThermostatAccessory {
     reason: RefreshReason,
   ): void {
     if (!observation.heatingSupported) {
+      // The read handlers refuse while there is no loop, so the tile is No
+      // Response; publishing a placeholder setpoint here would undo that.
       this.warnNoLoop()
-      this.markUnavailable()
       return
     }
     super.updateFromObservation(observation, reason)
@@ -108,9 +109,7 @@ export class SpaceHeatingAccessory extends ThermostatAccessory {
       await this.host.control(this.deviceId).setHeating(on)
       return true
     } catch (error) {
-      this.host.log.warn(
-        `${forLog(this.displayName)}: heating ${on ? 'on' : 'off'} failed: ${describeError(error)}`,
-      )
+      this.warnWriteFailure(`heating ${on ? 'on' : 'off'} failed: ${describeError(error)}`)
       return false
     }
   }
