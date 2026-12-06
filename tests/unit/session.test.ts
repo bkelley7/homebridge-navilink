@@ -1108,3 +1108,108 @@ describe('frames that are not the expected shape', () => {
     await built.session.stop()
   })
 })
+
+describe('a change made by another client', () => {
+  const topics = buildTopics(IDENTITY)
+  const appCommand = {
+    clientID: 'NAVILINK-APP',
+    request: { command: Command.DHW_TEMPERATURE, control: { channelNumber: 1, mode: 'DHWTemperature', param: [120] } },
+  }
+
+  async function ready(overrides: Parameters<typeof build>[0] = {}): Promise<Built> {
+    const built = await started(overrides)
+    built.connection.deliverChannelInfo()
+    built.connection.deliverChannelStatus()
+    await drain()
+    return built
+  }
+
+  const statusRequests = (built: Built): number => built.connection.published
+    .filter((entry) => entry.topic === topics.statusRequest).length
+
+  async function stopWithFakeTimers(built: Built): Promise<void> {
+    const stopping = built.session.stop()
+    await jest.advanceTimersByTimeAsync(100)
+    await stopping
+  }
+
+  it('watches every command sent to the gateway, in its own subscription', async () => {
+    const built = await ready()
+    expect(built.connection.subscribed).toContain(`cmd/1/navilink-${MAC}/control/#`)
+    expect(topics.subscriptions).not.toContain(`cmd/1/navilink-${MAC}/control/#`)
+    await built.session.stop()
+  })
+
+  it('asks for status shortly after the app sends a command, not at once', async () => {
+    jest.useFakeTimers({ doNotFake: ['nextTick'] })
+    const built = await ready()
+    const before = statusRequests(built)
+
+    built.connection.deliver(topics.control, appCommand)
+    await jest.advanceTimersByTimeAsync(2_000)
+    expect(statusRequests(built)).toBe(before)
+
+    await jest.advanceTimersByTimeAsync(1_500)
+    expect(statusRequests(built)).toBe(before + 1)
+    await stopWithFakeTimers(built)
+  })
+
+  it('answers a burst of commands with one status request', async () => {
+    jest.useFakeTimers({ doNotFake: ['nextTick'] })
+    const built = await ready()
+    const before = statusRequests(built)
+
+    for (let press = 0; press < 3; press += 1) {
+      built.connection.deliver(topics.control, appCommand)
+      await jest.advanceTimersByTimeAsync(1_000)
+    }
+    await jest.advanceTimersByTimeAsync(5_000)
+    expect(statusRequests(built)).toBe(before + 1)
+    await stopWithFakeTimers(built)
+  })
+
+  it('also refreshes after a command on a topic below control', async () => {
+    jest.useFakeTimers({ doNotFake: ['nextTick'] })
+    const built = await ready()
+    const before = statusRequests(built)
+    built.connection.deliver(`${topics.control}/weeklyschedule`, {
+      clientID: 'NAVILINK-APP',
+      request: { command: 0x0200_0006, control: { channelNumber: 1, weeklyControl: 2, weeklyScheduleList: [] } },
+    })
+    await jest.advanceTimersByTimeAsync(4_000)
+    expect(statusRequests(built)).toBe(before + 1)
+    await stopWithFakeTimers(built)
+  })
+
+  it('ignores its own commands coming back, which already ask for status themselves', async () => {
+    jest.useFakeTimers({ doNotFake: ['nextTick'] })
+    const built = await ready()
+    const before = statusRequests(built)
+    built.connection.deliver(topics.control, { ...appCommand, clientID: built.connection.options.clientId })
+    await jest.advanceTimersByTimeAsync(10_000)
+    expect(statusRequests(built)).toBe(before)
+    await stopWithFakeTimers(built)
+  })
+
+  it('sends nothing after shutdown, even with a refresh pending', async () => {
+    jest.useFakeTimers({ doNotFake: ['nextTick'] })
+    const built = await ready()
+    built.connection.deliver(topics.control, appCommand)
+    const before = built.connection.published.length
+    await stopWithFakeTimers(built)
+    await jest.advanceTimersByTimeAsync(10_000)
+    expect(built.connection.published).toHaveLength(before)
+  })
+
+  it('carries on without it when the broker refuses the command topics', async () => {
+    const built = await ready({
+      onConnection: (connection) => {
+        connection.refuseSubscriptions = [`cmd/1/navilink-${MAC}/control/#`]
+      },
+    })
+    expect(built.observed.length).toBeGreaterThan(0)
+    expect(built.log.calls.some((line) => line.startsWith('warn')
+      && line.includes('changes made in the NaviLink app will appear at the next status poll'))).toBe(true)
+    await built.session.stop()
+  })
+})

@@ -87,6 +87,16 @@ Every request nominates a session-prefix response topic. Measured against an NCB
 
 The gateway prefix carries no client identity, so every client watching an appliance sees every answer, including answers to the NaviLink app's requests. That is how a setpoint changed **in the NaviLink app or at the wall controller** reaches HomeKit in about a second without being polled for. On an account with one gateway, a session-prefix frame is attributed to that gateway. With several, it is dropped, because the gateway prefix carries the same answer with the MAC in it.
 
+### Not every gateway answers on its prefix
+
+An NPE-240A2's gateway does not. Watched with a client subscribed to everything under `cmd/{dt}/navilink-{mac}/#` while the NaviLink app made changes, it showed the app's commands and the app's status requests, and **not one answer**: they went only to the app's session topic. Left alone, the plugin would see such a change at its next poll, up to `statusIntervalSec` later.
+
+What that client *can* see is the app's command itself. So the plugin also subscribes to `cmd/{dt}/navilink-{mac}/control/#`, which covers `control` and anything below it. A command from any client but this one (told apart by `clientID`) is the cue to ask for status itself, three seconds after the last command in a burst. The command is not trusted as state: it says what the app asked for, and the status frame that follows says what the appliance did. On a gateway that does answer on its prefix this costs one redundant status request per change made in the app.
+
+That subscription is separate and not fatal. A policy that refused it would lose only this, with a warning saying changes made in the app will appear at the next poll.
+
+With other clients' frames arriving, a request can end in the same segment as an answer. Answers are therefore recognised only directly under `res/`; anything under `control` is a command, never an answer.
+
 ### The last will says the app went away
 
 The plugin registers `evt/{deviceType}/navilink-{mac}/app-connection` as its MQTT last will, with `connection.status: 0`. The broker publishes it only if the plugin disappears without a DISCONNECT, which is what the gateway uses to decide whether anyone is watching. One connection has one will, so on a multi-gateway account only the first gateway gets it.

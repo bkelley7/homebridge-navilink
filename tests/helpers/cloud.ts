@@ -63,6 +63,9 @@ export class FakeConnection {
   /** Set to make `publish` reject after recording the frame. */
   failPublish: Error | undefined
 
+  /** Topics the broker refuses, the way a SUBACK failure code would. */
+  refuseSubscriptions: string[] = []
+
   private messageHandler: ((message: MqttMessage) => void) | undefined
 
   private closeHandler: ((error: Error) => void) | undefined
@@ -87,6 +90,10 @@ export class FakeConnection {
   }
 
   subscribe(subscriptions: readonly { topic: string }[]): Promise<void> {
+    const refused = subscriptions.filter((entry) => this.refuseSubscriptions.includes(entry.topic))
+    if (refused.length > 0) {
+      return Promise.reject(new Error(`the broker refused ${refused.length} subscription(s)`))
+    }
     this.subscribed.push(...subscriptions.map((entry) => entry.topic))
     return Promise.resolve()
   }

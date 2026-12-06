@@ -229,6 +229,18 @@ export const DISCOVERY_BUDGET_MS = 45_000
 export const CONTROL_RATE_LIMIT_MS = 1_000
 
 /**
+ * How long after another client's command to ask for status.
+ *
+ * Some gateways (an NPE-240A2's, for one) answer only the client that asked,
+ * so a change made in the NaviLink app never reaches this plugin until its
+ * next poll. Seeing the app's command is the cue to ask for ourselves. Not at
+ * once: the app sends bursts, and an appliance's first frame after a change
+ * has been seen carrying the old value. Every command in the window resets
+ * it, so a burst costs one request.
+ */
+export const FOREIGN_COMMAND_REFRESH_MS = 3_000
+
+/**
  * The `failCode` meaning "you sent that too soon after the last one".
  *
  * The only value the vendor's own app branches on, and the only one whose

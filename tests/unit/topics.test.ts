@@ -111,6 +111,14 @@ describe('responseTopic', () => {
   })
 })
 
+describe('the command watch', () => {
+  it('covers the control topic and everything below it, kept out of the required subscriptions', () => {
+    const topics = buildTopics(identity)
+    expect(topics.commandSubscriptions).toEqual([`${GATEWAY}control/#`])
+    expect(topics.subscriptions).not.toContain(`${GATEWAY}control/#`)
+  })
+})
+
 describe('classifyTopic', () => {
   it('reads a frame the same way on either prefix', () => {
     // Matching exactly would drop a frame that arrived on the unexpected
@@ -125,6 +133,18 @@ describe('classifyTopic', () => {
 
   it('recognises the gateway announcing that it came or went', () => {
     expect(classifyTopic(`${GATEWAY}connection`)).toBe('connection')
+  })
+
+  it("reads another client's command as a command, on control or below it", () => {
+    expect(classifyTopic(`${GATEWAY}control`)).toBe('command')
+    expect(classifyTopic(`${GATEWAY}control/weeklyschedule`)).toBe('command')
+  })
+
+  it('does not read a request as its answer', () => {
+    // Another client's request ends in the same word as the answer to it.
+    expect(classifyTopic(`${GATEWAY}status/channelstatus`)).toBe('other')
+    expect(classifyTopic(`${GATEWAY}status/start`)).toBe('other')
+    expect(classifyTopic(`${GATEWAY}control/channelstatus`)).toBe('command')
   })
 
   it('ignores a frame kind nobody here has needed rather than treating it as a fault', () => {
