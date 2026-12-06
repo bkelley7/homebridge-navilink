@@ -73,6 +73,8 @@ import {
   CONTROL_INTERVAL_FAIL_CODE,
   CONTROL_LOCKOUT_MS,
   CONTROL_RATE_LIMIT_MS,
+  FOREIGN_COMMAND_MAX_WAIT_MS,
+  FOREIGN_COMMAND_RECHECK_MS,
   FOREIGN_COMMAND_REFRESH_MS,
   CREDENTIAL_REFRESH_MARGIN_MS,
   GATEWAY_NOT_FOUND_BACKOFF_MAX_MS,
@@ -169,8 +171,18 @@ interface GatewayState {
   context: RequestContext
   /** Channel descriptions, once `channelinfo` has answered. */
   infoByChannel: Map<number, ChannelInfo>
-  /** Pending status refresh after another client's command; see {@link FOREIGN_COMMAND_REFRESH_MS}. */
-  foreignRefresh: { timer: ReturnType<typeof setTimeout>; channels: Set<number> | 'all' } | undefined
+  /**
+   * The status ask pending after another client's commands: `debounce` fires
+   * {@link FOREIGN_COMMAND_REFRESH_MS} after the last one, `deadline`
+   * {@link FOREIGN_COMMAND_MAX_WAIT_MS} after the first, whichever is sooner.
+   */
+  foreignRefresh: {
+    debounce: ReturnType<typeof setTimeout>
+    deadline: ReturnType<typeof setTimeout>
+    channels: Set<number> | 'all'
+  } | undefined
+  /** The second ask, {@link FOREIGN_COMMAND_RECHECK_MS} after the first. */
+  foreignRecheck: ReturnType<typeof setTimeout> | undefined
 }
 
 /** Owns the plugin's entire relationship with the NaviLink cloud. */
@@ -598,6 +610,7 @@ export class NaviLinkSession {
         context,
         infoByChannel: new Map(),
         foreignRefresh: undefined,
+        foreignRecheck: undefined,
       })
     }
     for (const mac of wanted) {
@@ -962,9 +975,15 @@ export class NaviLinkSession {
       return
     }
     const channel = envelope.request?.control?.channelNumber
+    // A new change supersedes the recheck of an earlier one: its own cycle
+    // asks twice.
+    if (gateway.foreignRecheck !== undefined) {
+      clearTimeout(gateway.foreignRecheck)
+      gateway.foreignRecheck = undefined
+    }
     const pending = gateway.foreignRefresh
     if (pending !== undefined) {
-      clearTimeout(pending.timer)
+      clearTimeout(pending.debounce)
     }
     let channels: Set<number> | 'all' = pending?.channels ?? new Set<number>()
     if (typeof channel === 'number' && Number.isInteger(channel) && channels !== 'all') {
@@ -973,15 +992,38 @@ export class NaviLinkSession {
       // A command that does not name a channel could have changed any of them.
       channels = 'all'
     }
-    const timer = setTimeout(() => {
+    const ask = (): void => {
+      const due = gateway.foreignRefresh
+      if (due === undefined) {
+        return
+      }
+      clearTimeout(due.debounce)
+      clearTimeout(due.deadline)
       gateway.foreignRefresh = undefined
-      this.refreshAfterCommand(gateway, channels).catch((error: unknown) => {
-        this.log.debug(`status refresh after another client's command failed: ${describeError(error)}`)
-      })
-    }, FOREIGN_COMMAND_REFRESH_MS)
-    timer.unref?.()
-    gateway.foreignRefresh = { timer, channels }
+      this.refreshAfterCommandLogged(gateway, due.channels)
+      const recheck = setTimeout(() => {
+        gateway.foreignRecheck = undefined
+        this.refreshAfterCommandLogged(gateway, due.channels)
+      }, FOREIGN_COMMAND_RECHECK_MS)
+      recheck.unref?.()
+      gateway.foreignRecheck = recheck
+    }
+    const debounce = setTimeout(ask, FOREIGN_COMMAND_REFRESH_MS)
+    debounce.unref?.()
+    let deadline = pending?.deadline
+    if (deadline === undefined) {
+      deadline = setTimeout(ask, FOREIGN_COMMAND_MAX_WAIT_MS)
+      deadline.unref?.()
+    }
+    gateway.foreignRefresh = { debounce, deadline, channels }
     this.log.debug(`${this.nameFor(gateway.listed.macAddress)}: command from another client; refreshing`)
+  }
+
+  /** {@link refreshAfterCommand}, from a timer: a failure is logged, never thrown. */
+  private refreshAfterCommandLogged(gateway: GatewayState, channels: Set<number> | 'all'): void {
+    this.refreshAfterCommand(gateway, channels).catch((error: unknown) => {
+      this.log.debug(`status refresh after another client's command failed: ${describeError(error)}`)
+    })
   }
 
   /** Ask for status on the channels another client's commands touched. */
@@ -1262,8 +1304,13 @@ export class NaviLinkSession {
   private clearTimers(): void {
     for (const gateway of this.gateways.values()) {
       if (gateway.foreignRefresh !== undefined) {
-        clearTimeout(gateway.foreignRefresh.timer)
+        clearTimeout(gateway.foreignRefresh.debounce)
+        clearTimeout(gateway.foreignRefresh.deadline)
         gateway.foreignRefresh = undefined
+      }
+      if (gateway.foreignRecheck !== undefined) {
+        clearTimeout(gateway.foreignRecheck)
+        gateway.foreignRecheck = undefined
       }
     }
     if (this.statusTimer !== undefined) {

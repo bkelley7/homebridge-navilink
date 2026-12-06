@@ -415,6 +415,7 @@ class NaviLinkSession {
                 context,
                 infoByChannel: new Map(),
                 foreignRefresh: undefined,
+                foreignRecheck: undefined,
             });
         }
         for (const mac of wanted) {
@@ -749,9 +750,15 @@ class NaviLinkSession {
             return;
         }
         const channel = envelope.request?.control?.channelNumber;
+        // A new change supersedes the recheck of an earlier one: its own cycle
+        // asks twice.
+        if (gateway.foreignRecheck !== undefined) {
+            clearTimeout(gateway.foreignRecheck);
+            gateway.foreignRecheck = undefined;
+        }
         const pending = gateway.foreignRefresh;
         if (pending !== undefined) {
-            clearTimeout(pending.timer);
+            clearTimeout(pending.debounce);
         }
         let channels = pending?.channels ?? new Set();
         if (typeof channel === 'number' && Number.isInteger(channel) && channels !== 'all') {
@@ -761,15 +768,37 @@ class NaviLinkSession {
             // A command that does not name a channel could have changed any of them.
             channels = 'all';
         }
-        const timer = setTimeout(() => {
+        const ask = () => {
+            const due = gateway.foreignRefresh;
+            if (due === undefined) {
+                return;
+            }
+            clearTimeout(due.debounce);
+            clearTimeout(due.deadline);
             gateway.foreignRefresh = undefined;
-            this.refreshAfterCommand(gateway, channels).catch((error) => {
-                this.log.debug(`status refresh after another client's command failed: ${(0, utils_1.describeError)(error)}`);
-            });
-        }, settings_1.FOREIGN_COMMAND_REFRESH_MS);
-        timer.unref?.();
-        gateway.foreignRefresh = { timer, channels };
+            this.refreshAfterCommandLogged(gateway, due.channels);
+            const recheck = setTimeout(() => {
+                gateway.foreignRecheck = undefined;
+                this.refreshAfterCommandLogged(gateway, due.channels);
+            }, settings_1.FOREIGN_COMMAND_RECHECK_MS);
+            recheck.unref?.();
+            gateway.foreignRecheck = recheck;
+        };
+        const debounce = setTimeout(ask, settings_1.FOREIGN_COMMAND_REFRESH_MS);
+        debounce.unref?.();
+        let deadline = pending?.deadline;
+        if (deadline === undefined) {
+            deadline = setTimeout(ask, settings_1.FOREIGN_COMMAND_MAX_WAIT_MS);
+            deadline.unref?.();
+        }
+        gateway.foreignRefresh = { debounce, deadline, channels };
         this.log.debug(`${this.nameFor(gateway.listed.macAddress)}: command from another client; refreshing`);
+    }
+    /** {@link refreshAfterCommand}, from a timer: a failure is logged, never thrown. */
+    refreshAfterCommandLogged(gateway, channels) {
+        this.refreshAfterCommand(gateway, channels).catch((error) => {
+            this.log.debug(`status refresh after another client's command failed: ${(0, utils_1.describeError)(error)}`);
+        });
     }
     /** Ask for status on the channels another client's commands touched. */
     async refreshAfterCommand(gateway, channels) {
@@ -1023,8 +1052,13 @@ class NaviLinkSession {
     clearTimers() {
         for (const gateway of this.gateways.values()) {
             if (gateway.foreignRefresh !== undefined) {
-                clearTimeout(gateway.foreignRefresh.timer);
+                clearTimeout(gateway.foreignRefresh.debounce);
+                clearTimeout(gateway.foreignRefresh.deadline);
                 gateway.foreignRefresh = undefined;
+            }
+            if (gateway.foreignRecheck !== undefined) {
+                clearTimeout(gateway.foreignRecheck);
+                gateway.foreignRecheck = undefined;
             }
         }
         if (this.statusTimer !== undefined) {

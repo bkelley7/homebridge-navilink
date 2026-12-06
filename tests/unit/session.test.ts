@@ -1181,6 +1181,72 @@ describe('a change made by another client', () => {
     await stopWithFakeTimers(built)
   })
 
+  it('asks again a few seconds later, in case the first answer was the stale one', async () => {
+    jest.useFakeTimers({ doNotFake: ['nextTick'] })
+    const built = await ready()
+    const before = statusRequests(built)
+
+    built.connection.deliver(topics.control, appCommand)
+    await jest.advanceTimersByTimeAsync(3_500)
+    expect(statusRequests(built)).toBe(before + 1)
+    await jest.advanceTimersByTimeAsync(6_000)
+    expect(statusRequests(built)).toBe(before + 1)
+    await jest.advanceTimersByTimeAsync(1_500)
+    expect(statusRequests(built)).toBe(before + 2)
+    // Twice, and then no more.
+    await jest.advanceTimersByTimeAsync(30_000)
+    expect(statusRequests(built)).toBe(before + 2)
+    await stopWithFakeTimers(built)
+  })
+
+  it('asks within ten seconds of the first command, however long the app keeps sending', async () => {
+    // A slider dragged in the app sends a stream of commands. Each one would
+    // otherwise put the ask off again.
+    jest.useFakeTimers({ doNotFake: ['nextTick'] })
+    const built = await ready()
+    const before = statusRequests(built)
+
+    // A command every two seconds, at 0, 2, 4, 6 and 8 s: each would put a
+    // three-second wait off again.
+    for (let sent = 0; sent < 5; sent += 1) {
+      built.connection.deliver(topics.control, appCommand)
+      await jest.advanceTimersByTimeAsync(sent < 4 ? 2_000 : 1_900)
+    }
+    expect(statusRequests(built)).toBe(before)
+    // Ten seconds after the first command, while the app is still sending.
+    await jest.advanceTimersByTimeAsync(200)
+    expect(statusRequests(built)).toBe(before + 1)
+    await stopWithFakeTimers(built)
+  })
+
+  it('lets a new change replace the recheck of the one before it', async () => {
+    jest.useFakeTimers({ doNotFake: ['nextTick'] })
+    const built = await ready()
+    const before = statusRequests(built)
+
+    built.connection.deliver(topics.control, appCommand)
+    await jest.advanceTimersByTimeAsync(3_500)
+    expect(statusRequests(built)).toBe(before + 1)
+
+    // A second change before the first one's recheck: its own cycle asks
+    // twice, and the first one's recheck is not sent as well.
+    built.connection.deliver(topics.control, appCommand)
+    await jest.advanceTimersByTimeAsync(30_000)
+    expect(statusRequests(built)).toBe(before + 3)
+    await stopWithFakeTimers(built)
+  })
+
+  it('sends no recheck after shutdown', async () => {
+    jest.useFakeTimers({ doNotFake: ['nextTick'] })
+    const built = await ready()
+    built.connection.deliver(topics.control, appCommand)
+    await jest.advanceTimersByTimeAsync(3_500)
+    const before = built.connection.published.length
+    await stopWithFakeTimers(built)
+    await jest.advanceTimersByTimeAsync(30_000)
+    expect(built.connection.published).toHaveLength(before)
+  })
+
   it('ignores its own commands coming back, which already ask for status themselves', async () => {
     jest.useFakeTimers({ doNotFake: ['nextTick'] })
     const built = await ready()

@@ -296,6 +296,8 @@ export declare class NaviLinkSession {
      * what the appliance did.
      */
     private handleCommand;
+    /** {@link refreshAfterCommand}, from a timer: a failure is logged, never thrown. */
+    private refreshAfterCommandLogged;
     /** Ask for status on the channels another client's commands touched. */
     private refreshAfterCommand;
     private handleControlFailure;

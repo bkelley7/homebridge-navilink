@@ -196,9 +196,25 @@ export declare const CONTROL_RATE_LIMIT_MS = 1000;
  * next poll. Seeing the app's command is the cue to ask for ourselves. Not at
  * once: the app sends bursts, and an appliance's first frame after a change
  * has been seen carrying the old value. Every command in the window resets
- * it, so a burst costs one request.
+ * it, so a burst is answered once, after its last command.
  */
 export declare const FOREIGN_COMMAND_REFRESH_MS = 3000;
+/**
+ * The longest a burst of another client's commands can put that ask off.
+ *
+ * Without it, a steady stream of commands (a slider dragged in the app) would
+ * reset {@link FOREIGN_COMMAND_REFRESH_MS} for as long as it lasted.
+ */
+export declare const FOREIGN_COMMAND_MAX_WAIT_MS = 10000;
+/**
+ * How long after that first ask to ask again.
+ *
+ * One answer is not enough when it can be the stale one, and a stale answer
+ * would otherwise stand until the next poll. Ten seconds after the last
+ * command in all, the same window a switch holds a press for
+ * (`SWITCH_SETTLE_MS`).
+ */
+export declare const FOREIGN_COMMAND_RECHECK_MS = 7000;
 /**
  * The `failCode` meaning "you sent that too soon after the last one".
  *
