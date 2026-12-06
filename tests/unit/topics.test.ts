@@ -113,8 +113,11 @@ describe('responseTopic', () => {
 
 describe('the command watch', () => {
   it('covers the control topic and everything below it, kept out of the required subscriptions', () => {
+    // `control` by name: the NaviLink broker does not deliver it to a
+    // `control/#` subscriber, though the MQTT spec says it should.
     const topics = buildTopics(identity)
-    expect(topics.commandSubscriptions).toEqual([`${GATEWAY}control/#`])
+    expect(topics.commandSubscriptions).toEqual([`${GATEWAY}control`, `${GATEWAY}control/#`])
+    expect(topics.subscriptions).not.toContain(`${GATEWAY}control`)
     expect(topics.subscriptions).not.toContain(`${GATEWAY}control/#`)
   })
 })

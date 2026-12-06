@@ -1135,6 +1135,7 @@ describe('a change made by another client', () => {
 
   it('watches every command sent to the gateway, in its own subscription', async () => {
     const built = await ready()
+    expect(built.connection.subscribed).toContain(`cmd/1/navilink-${MAC}/control`)
     expect(built.connection.subscribed).toContain(`cmd/1/navilink-${MAC}/control/#`)
     expect(topics.subscriptions).not.toContain(`cmd/1/navilink-${MAC}/control/#`)
     await built.session.stop()

@@ -55,8 +55,11 @@ function buildTopics(identity) {
         start: `${gateway}status/start`,
         statusRequest: `${gateway}status/channelstatus`,
         control: `${gateway}control`,
-        // `#` matches `control` itself as well as anything below it.
-        commandSubscriptions: [`${gateway}control/#`],
+        // Both filters. By the MQTT spec `control/#` also matches `control`
+        // itself, but on the NaviLink broker it does not: an NPE-240A2's app
+        // published power commands to `control` and a `control/#` subscriber never
+        // saw them, while `control/weeklyschedule` arrived.
+        commandSubscriptions: [`${gateway}control`, `${gateway}control/#`],
         subscriptions: [
             // The gateway prefix first, because that is where answers actually
             // arrive, and because it is the path a change made elsewhere reaches us
