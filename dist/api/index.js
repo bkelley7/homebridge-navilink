@@ -31,5 +31,6 @@ __exportStar(require("./mqtt"), exports);
 __exportStar(require("./mqtt-codec"), exports);
 __exportStar(require("./protocol"), exports);
 __exportStar(require("./rest"), exports);
+__exportStar(require("./schedule"), exports);
 __exportStar(require("./sigv4"), exports);
 __exportStar(require("./topics"), exports);

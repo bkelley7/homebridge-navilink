@@ -89,6 +89,19 @@ export interface GatewayTopics {
    * must not stop the session.
    */
   commandSubscriptions: readonly string[]
+  /** Where a weekly-schedule read goes. */
+  scheduleRequest: string
+  /** Where a weekly-schedule write goes: the schedule and its enable flag together. */
+  scheduleControl: string
+  /**
+   * The weekly-schedule answer topics.
+   *
+   * Kept out of {@link subscriptions} and subscribed only when the
+   * recirculation-schedule switch is configured, in a separate, non-fatal
+   * SUBSCRIBE: an account that never asked for this feature must not be put
+   * at risk by it.
+   */
+  scheduleSubscriptions: readonly string[]
   /** The gateway's own last-will topic, announcing an app coming or going. */
   appConnection: string
 }
@@ -105,6 +118,7 @@ export type FrameKind =
   | 'channelstatus'
   | 'controlfail'
   | 'connection'
+  | 'weeklyschedule'
   | 'command'
   | 'other'
 
@@ -165,6 +179,16 @@ export function buildTopics(identity: TopicIdentity): GatewayTopics {
     // published power commands to `control` and a `control/#` subscriber never
     // saw them, while `control/weeklyschedule` arrived.
     commandSubscriptions: [`${gateway}control`, `${gateway}control/#`],
+    scheduleRequest: `${gateway}status/weeklyschedule`,
+    scheduleControl: `${gateway}control/weeklyschedule`,
+    // Unlike the status frames, the schedule answer has been observed only on
+    // the requester's own session topic: a capture watching the whole gateway
+    // prefix saw the app's read and never saw the reply. Both are taken for
+    // the same reason as above.
+    scheduleSubscriptions: [
+      `${gateway}res/weeklyschedule`,
+      `${session}weeklyschedule`,
+    ],
     subscriptions: [
       // The gateway prefix first, because that is where answers actually
       // arrive, and because it is the path a change made elsewhere reaches us
@@ -188,6 +212,7 @@ const ANSWER_KINDS: ReadonlySet<FrameKind> = new Set<FrameKind>([
   'channelinfo',
   'channelstatus',
   'controlfail',
+  'weeklyschedule',
 ])
 
 /**
@@ -201,8 +226,11 @@ const ANSWER_KINDS: ReadonlySet<FrameKind> = new Set<FrameKind>([
  *
  * But only directly under `res/`. With the gateway's control topics
  * subscribed, other clients' requests arrive too, and a request can end in
- * the same word as an answer. Anything under `control` is a `command`, never
- * an answer.
+ * the same word as an answer. The NaviLink app's `control/weeklyschedule`
+ * write ends in the same word as the `res/weeklyschedule` answer; read by its
+ * last segment alone, the app's write would pass for the appliance's answer,
+ * and could be taken as the schedule a write of ours is built from. Anything
+ * under `control` is a `command`, never an answer.
  */
 export function classifyTopic(topic: string): FrameKind {
   const segments = topic.split('/')

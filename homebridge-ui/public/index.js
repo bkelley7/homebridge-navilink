@@ -55,6 +55,14 @@
     { key: 'heating', label: 'Heating thermostat', requires: 'heating' },
     { key: 'power', label: 'Power switch' },
     { key: 'recirculation', label: 'HotButton recirculation switch', requires: 'recirculation' },
+    // Offered where recirculation is a self-running pump (`onDemandUse: 3`),
+    // internal or external. Not for None or HotButton. The heater's Always,
+    // Intelligent and Weekly settings cannot be told apart from the cloud.
+    {
+      key: 'recirculationSchedule',
+      label: 'Recirculation schedule switch (on: follow schedule, off: always). For a heater set for scheduled recirculation',
+      requires: 'recirculationSchedule',
+    },
     { key: 'fault', label: 'Fault sensor' },
     { key: 'dhwSensors', label: 'Hot water temperature sensors (in, out)' },
     {
@@ -87,6 +95,7 @@
     heating: 'this appliance has no space-heating loop',
     heatingSensors: 'this appliance has no space-heating loop',
     recirculation: 'this appliance does not report HotButton recirculation',
+    recirculationSchedule: 'recirculation is set to None or HotButton on the heater',
     outdoorSensor: 'no outdoor sensor is fitted',
   }
 
@@ -203,6 +212,7 @@
           dhw: device.dhw !== false,
           heating: device.heating === true,
           recirculation: device.recirculation === true,
+          recirculationSchedule: device.recirculationSchedule === true,
           // Offered until a sign-in says this is a water heater. These are
           // read-only tiles that report No Response on their own when there is
           // nothing behind them, and the page cannot know before it asks.
@@ -217,6 +227,7 @@
         heating: device.heating === true,
         power: device.power === true,
         recirculation: device.recirculation === true,
+        recirculationSchedule: device.recirculationSchedule === true,
         fault: device.fault === true,
         dhwSensors,
         heatingSensors,

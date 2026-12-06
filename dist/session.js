@@ -43,6 +43,7 @@ const identity_1 = require("./api/identity");
 const iot_connection_1 = require("./api/iot-connection");
 const protocol_1 = require("./api/protocol");
 const rest_1 = require("./api/rest");
+const schedule_1 = require("./api/schedule");
 const topics_1 = require("./api/topics");
 const control_gate_1 = require("./control-gate");
 const settings_1 = require("./settings");
@@ -109,6 +110,12 @@ class NaviLinkSession {
      * credential refresh during a lockout does not forget it.
      */
     controlGate;
+    /** True once the weekly-schedule answer topics are subscribed on this connection. */
+    scheduleSubscribed = false;
+    /** Gateways (by MAC) with a schedule read-then-write in flight. */
+    scheduleBusy = new Set();
+    /** The schedule read waiting for its answer, per gateway MAC. */
+    scheduleWaiters = new Map();
     /** Gateways already warned about as offline, so an hourly refresh does not repeat it. */
     warnedOffline = new Set();
     /** Configured gateways already warned about as missing from the account. */
@@ -262,17 +269,121 @@ class NaviLinkSession {
             responseTopic: (0, topics_1.responseTopic)(gateway.context, 'channelstatus'),
         });
         await connection.publish(frame.topic, frame.payload, settings_1.STATUS_RESPONSE_TIMEOUT_MS);
-        // A PUBACK only means the broker has it. Confirmation that the appliance
-        // acted is a status frame, and asking for one now closes the loop in a
-        // second or two rather than at the next poll. The appliance's own
-        // post-control frame has been observed carrying the pre-control value, so
-        // this deliberately asks again rather than trusting it. A failed ask must
-        // not fail the HomeKit write: the command was already accepted.
+        await this.confirmControl(gateway, parsed.channel);
+    }
+    /**
+     * Make recirculation follow its weekly schedule, or run all the time.
+     *
+     * The protocol has no flag-only command: the write carries the whole week
+     * (see `api/schedule.ts`). So this reads the schedule from the appliance
+     * first, refuses unless it parses exactly, and writes it back with only the
+     * flag changed. Never a remembered copy: the schedule may have been edited
+     * in the NaviLink app since, and writing an old copy back would silently
+     * undo that edit.
+     *
+     * One at a time per gateway, so two quick presses cannot interleave a read
+     * of one with the write of the other. The read is not a control command
+     * and takes no slot from the control gate; the write does, after the read.
+     */
+    async publishRecirculationSchedule(deviceId, on) {
+        const parsed = (0, identity_1.parseDeviceId)(deviceId);
+        if (parsed === undefined || !this.isControllable(parsed.mac)) {
+            throw new utils_1.ControlRejectedError('the appliance is not connected');
+        }
+        if (!this.scheduleSubscribed) {
+            throw new utils_1.ControlRejectedError('weekly schedule topics unavailable; nothing sent');
+        }
+        // The accessory checks this too. Checked again here because this is the
+        // last point before a write that replaces the week: a None or HotButton
+        // heater never gets a schedule written to it, whoever asks.
+        const described = this.gateways.get(parsed.mac)?.infoByChannel.get(parsed.channel);
+        if (described === undefined || !(0, channel_1.hasRecirculationPumpMode)(described.raw)) {
+            throw new utils_1.ControlRejectedError('recirculation is not in a scheduled pump mode; nothing sent');
+        }
+        // A locked-out gateway is not read from either.
+        this.controlGate.check(parsed.mac);
+        if (this.scheduleBusy.has(parsed.mac)) {
+            throw new utils_1.ControlRejectedError('a schedule change is already in progress');
+        }
+        this.scheduleBusy.add(parsed.mac);
         try {
-            await this.requestStatus(gateway, parsed.channel);
+            const days = await this.readWeeklySchedule(parsed.mac, parsed.channel);
+            await this.controlGate.acquire(parsed.mac);
+            // Read again after the wait, as publishControl does.
+            const gateway = this.gateways.get(parsed.mac);
+            const connection = this.connection;
+            if (gateway === undefined || connection?.isConnected !== true) {
+                throw new utils_1.ControlRejectedError('the appliance is not connected');
+            }
+            this.options.metrics?.command();
+            const frame = (0, protocol_1.weeklyScheduleControl)({
+                context: gateway.context,
+                topics: gateway.topics,
+                responseTopic: (0, topics_1.responseTopic)(gateway.context, 'weeklyschedule'),
+                channelNumber: parsed.channel,
+                on,
+                days,
+            });
+            await connection.publish(frame.topic, frame.payload, settings_1.STATUS_RESPONSE_TIMEOUT_MS);
+            await this.confirmControl(gateway, parsed.channel);
+        }
+        finally {
+            this.scheduleBusy.delete(parsed.mac);
+        }
+    }
+    /**
+     * Ask for status right after a control.
+     *
+     * A PUBACK only means the broker has it. Confirmation that the appliance
+     * acted is a status frame, and asking for one now closes the loop in a
+     * second or two rather than at the next poll. The appliance's own
+     * post-control frame has been observed carrying the pre-control value, so
+     * this deliberately asks again rather than trusting it. A failed ask must
+     * not fail the HomeKit write: the command was already accepted.
+     */
+    async confirmControl(gateway, channelNumber) {
+        try {
+            await this.requestStatus(gateway, channelNumber);
         }
         catch (error) {
             this.log.debug(`post-control status request failed: ${(0, utils_1.describeError)(error)}`);
+        }
+    }
+    /**
+     * Read one channel's weekly schedule, or throw saying why it cannot be trusted.
+     *
+     * Every failure is a {@link ControlRejectedError} ending in "nothing sent",
+     * because each one is the reason a schedule write did not happen.
+     */
+    async readWeeklySchedule(mac, channelNumber) {
+        const gateway = this.gateways.get(mac);
+        const connection = this.connection;
+        if (gateway === undefined || connection?.isConnected !== true) {
+            throw new utils_1.ControlRejectedError('the appliance is not connected');
+        }
+        const answered = new Promise((resolve) => {
+            this.scheduleWaiters.set(mac, { channelNumber, resolve });
+        });
+        try {
+            const request = (0, protocol_1.weeklyScheduleRequest)({
+                context: gateway.context,
+                topics: gateway.topics,
+                responseTopic: (0, topics_1.responseTopic)(gateway.context, 'weeklyschedule'),
+                channelNumber,
+            });
+            await connection.publish(request.topic, request.payload, settings_1.STATUS_RESPONSE_TIMEOUT_MS);
+            const frame = await (0, utils_1.raceTimeout)(answered, settings_1.STATUS_RESPONSE_TIMEOUT_MS);
+            if (frame === utils_1.TIMED_OUT) {
+                throw new utils_1.ControlRejectedError('weekly schedule did not arrive; nothing sent');
+            }
+            const parsed = (0, schedule_1.parseWeeklySchedule)(frame);
+            if (!parsed.ok) {
+                throw new utils_1.ControlRejectedError(`weekly schedule not trusted (${parsed.problems.join('; ')}); nothing sent`);
+            }
+            return parsed.schedule.days;
+        }
+        finally {
+            this.scheduleWaiters.delete(mac);
         }
     }
     /** True when this gateway is known and the live connection is up. */
@@ -564,6 +675,10 @@ class NaviLinkSession {
         const gateways = [...this.gateways.values()];
         await this.subscribeOptionalGroup(connection, 'sessions', [...new Set(gateways.flatMap((gateway) => gateway.topics.accountStatusSubscriptions))], 'a change made in the NaviLink app will cost a status request');
         await this.subscribeOptionalGroup(connection, 'commands', gateways.flatMap((gateway) => gateway.topics.commandSubscriptions), 'changes made in the NaviLink app may wait for the next status poll');
+        // Only when a switch needs them: an account that never asked for the
+        // schedule switch must not be put at risk by its topics.
+        this.scheduleSubscribed = this.options.devices.some((device) => device.recirculationSchedule)
+            && await this.subscribeOptional(connection, [...this.gateways.values()].flatMap((gateway) => gateway.topics.scheduleSubscriptions), 'recirculation schedule unavailable');
     }
     /**
      * {@link subscribeOptional}, once per run for each group.
@@ -738,6 +853,9 @@ class NaviLinkSession {
             case 'command':
                 this.handleCommand(gateway, frame);
                 return;
+            case 'weeklyschedule':
+                this.handleWeeklySchedule(gateway, frame);
+                return;
             case 'connection':
                 this.log.debug(`${this.nameFor(gateway.listed.macAddress)}: gateway connection event`);
                 return;
@@ -761,6 +879,29 @@ class NaviLinkSession {
         // ambiguity; with several the frame is dropped rather than attributed to
         // the wrong appliance, and the gateway prefix carries it anyway.
         return this.gateways.size === 1 ? [...this.gateways.values()][0] : undefined;
+    }
+    /**
+     * A weekly-schedule answer.
+     *
+     * Only ever consumed by a schedule read in flight; nothing about the
+     * schedule is kept between switch presses (see
+     * {@link publishRecirculationSchedule}). An answer for another channel is
+     * not this read's answer.
+     */
+    handleWeeklySchedule(gateway, frame) {
+        const mac = gateway.listed.macAddress;
+        const waiter = this.scheduleWaiters.get(mac);
+        if (waiter === undefined) {
+            this.log.debug(`${this.nameFor(mac)}: unrequested weekly schedule`);
+            return;
+        }
+        const parsed = (0, schedule_1.parseWeeklySchedule)(frame);
+        const channel = parsed.ok ? parsed.schedule.channelNumber : undefined;
+        if (channel !== undefined && channel !== waiter.channelNumber) {
+            return;
+        }
+        this.scheduleWaiters.delete(mac);
+        waiter.resolve(frame);
     }
     /**
      * A command some client sent this gateway, seen on its control topic.

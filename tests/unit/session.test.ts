@@ -45,6 +45,7 @@ const device: ResolvedDevice = {
   heating: false,
   power: false,
   recirculation: false,
+  recirculationSchedule: false,
   fault: false,
   dhwSensors: false,
   heatingSensors: false,
@@ -1473,5 +1474,209 @@ describe('a change made by another client', () => {
     await jest.advanceTimersByTimeAsync(30_000)
     expect(statusRequests(built)).toBe(before)
     await stopWithFakeTimers(built)
+  })
+})
+
+describe('the recirculation schedule', () => {
+  const scheduleFrame = require('../fixtures/npe-240a2.weeklyschedule.json') as {
+    response: { weeklySchedule: { channelNumber: number; channel: { weeklySchdList: unknown[] } } }
+  }
+  const infoFrame = require('../fixtures/ncb-240e.channelinfo.json') as {
+    response: { channelInfo: { channelList: { channel: Record<string, unknown> }[] } }
+  }
+  const topics = buildTopics(IDENTITY)
+  const scheduled: ResolvedDevice = { ...device, recirculationSchedule: true }
+
+  /** The recorded description, with recirculation set the way a heater reports it. */
+  function describedWith(onDemandUse: number): unknown {
+    const frame = structuredClone(infoFrame)
+    frame.response.channelInfo.channelList[0]!.channel.onDemandUse = onDemandUse
+    return frame
+  }
+
+  /** A session whose appliance is in a pump mode (`onDemandUse: 3`) unless told otherwise. */
+  async function ready(
+    devices: readonly ResolvedDevice[] = [scheduled],
+    onDemandUse = 3,
+  ): Promise<Built> {
+    const built = await started({ devices })
+    built.connection.deliver(`cmd/1/navilink-${MAC}/res/channelinfo`, describedWith(onDemandUse))
+    built.connection.deliverChannelStatus()
+    await drain()
+    return built
+  }
+
+  it.each([
+    ['None', 2],
+    ['HotButton', 1],
+  ])('sends nothing, not even the read, when recirculation is set to %s', async (_label, onDemandUse) => {
+    const built = await ready([scheduled], onDemandUse)
+    const before = built.connection.published.length
+    await expect(built.session.publishRecirculationSchedule(DEVICE_ID, false))
+      .rejects.toThrow(/not in a scheduled pump mode; nothing sent/)
+    expect(built.connection.published).toHaveLength(before)
+    await built.session.stop()
+  })
+
+  const published = (built: Built, topic: string): Record<string, unknown>[] => built.connection.published
+    .filter((entry) => entry.topic === topic)
+    .map((entry) => JSON.parse(entry.payload) as Record<string, unknown>)
+
+  /** The schedule answer, on the session topic this client nominated. */
+  function answer(built: Built, frame: unknown = scheduleFrame): void {
+    const clientId = built.connection.options.clientId
+    built.connection.deliver(
+      `cmd/1/${IDENTITY.homeSeq}/${IDENTITY.userSeq}/${clientId}/res/weeklyschedule`,
+      frame,
+    )
+  }
+
+  it('subscribes to the schedule answers only when the switch is configured', async () => {
+    const without = await ready([device])
+    expect(without.connection.subscribed).not.toContain(`${topics.control.replace('/control', '')}/res/weeklyschedule`)
+    expect(without.connection.subscribed.some((topic) => topic.endsWith('weeklyschedule'))).toBe(false)
+    await without.session.stop()
+
+    const withSwitch = await ready()
+    expect(withSwitch.connection.subscribed.filter((topic) => topic.endsWith('/weeklyschedule')))
+      .toHaveLength(2)
+    await withSwitch.session.stop()
+  })
+
+  it('refuses, sending nothing, when the schedule topics were never subscribed', async () => {
+    const built = await ready([device])
+    const before = built.connection.published.length
+    await expect(built.session.publishRecirculationSchedule(DEVICE_ID, false))
+      .rejects.toThrow(/schedule topics unavailable/)
+    expect(built.connection.published).toHaveLength(before)
+    await built.session.stop()
+  })
+
+  it('reads the schedule, then writes it back unchanged with only the flag changed', async () => {
+    const built = await ready()
+    const writing = built.session.publishRecirculationSchedule(DEVICE_ID, false)
+    await drain()
+
+    // First the read, and nothing else yet.
+    expect(published(built, topics.scheduleRequest)).toHaveLength(1)
+    expect(published(built, topics.scheduleControl)).toHaveLength(0)
+
+    answer(built)
+    await writing
+
+    const writes = published(built, topics.scheduleControl)
+    expect(writes).toHaveLength(1)
+    const control = (writes[0]!.request as { control: { weeklyControl: number; weeklyScheduleList: { day: number }[] } }).control
+    expect(control.weeklyControl).toBe(2)
+    // The same seven days that were read, in the app's 7..1 order.
+    const recorded = scheduleFrame.response.weeklySchedule.channel.weeklySchdList
+    expect(control.weeklyScheduleList).toEqual([...recorded].reverse())
+    // And then asks for status, as every control does.
+    const last = built.connection.published.at(-1)
+    expect(last?.topic).toBe(topics.statusRequest)
+    await built.session.stop()
+  })
+
+  it('also accepts the answer on the gateway prefix', async () => {
+    const built = await ready()
+    const writing = built.session.publishRecirculationSchedule(DEVICE_ID, true)
+    await drain()
+    built.connection.deliver(`cmd/1/navilink-${MAC}/res/weeklyschedule`, scheduleFrame)
+    await writing
+    expect(published(built, topics.scheduleControl)).toHaveLength(1)
+    await built.session.stop()
+  })
+
+  it('sends no write when the schedule answer does not validate', async () => {
+    const built = await ready()
+    const broken = structuredClone(scheduleFrame)
+    broken.response.weeklySchedule.channel.weeklySchdList.pop()
+    const writing = built.session.publishRecirculationSchedule(DEVICE_ID, false)
+    await drain()
+    answer(built, broken)
+
+    await expect(writing).rejects.toThrow(/not trusted.*nothing sent/)
+    expect(published(built, topics.scheduleControl)).toHaveLength(0)
+    await built.session.stop()
+  })
+
+  it('sends no write when no schedule answer arrives', async () => {
+    jest.useFakeTimers({ doNotFake: ['nextTick'] })
+    const built = await ready()
+    const writing = built.session.publishRecirculationSchedule(DEVICE_ID, false)
+    const outcome = expect(writing).rejects.toThrow(/did not arrive; nothing sent/)
+    await drain()
+    await jest.advanceTimersByTimeAsync(60_000)
+    await outcome
+    expect(published(built, topics.scheduleControl)).toHaveLength(0)
+    jest.useRealTimers()
+    await built.session.stop()
+  })
+
+  it('ignores an answer for another channel', async () => {
+    jest.useFakeTimers({ doNotFake: ['nextTick'] })
+    const built = await ready()
+    const other = structuredClone(scheduleFrame)
+    other.response.weeklySchedule.channelNumber = 2
+    const writing = built.session.publishRecirculationSchedule(DEVICE_ID, false)
+    const outcome = expect(writing).rejects.toThrow(/did not arrive/)
+    await drain()
+    answer(built, other)
+    await jest.advanceTimersByTimeAsync(60_000)
+    await outcome
+    expect(published(built, topics.scheduleControl)).toHaveLength(0)
+    jest.useRealTimers()
+    await built.session.stop()
+  })
+
+  it('refuses a second change while the first is still reading', async () => {
+    const built = await ready()
+    const first = built.session.publishRecirculationSchedule(DEVICE_ID, false)
+    await drain()
+    await expect(built.session.publishRecirculationSchedule(DEVICE_ID, true))
+      .rejects.toThrow(/already in progress/)
+    answer(built)
+    await first
+    expect(published(built, topics.scheduleControl)).toHaveLength(1)
+    await built.session.stop()
+  })
+
+  it('respects the cloud control lockout, before even reading', async () => {
+    const built = await ready()
+    built.connection.deliverControlFailure(2)
+    const before = built.connection.published.length
+    await expect(built.session.publishRecirculationSchedule(DEVICE_ID, false))
+      .rejects.toThrow(/rate limited/)
+    expect(built.connection.published).toHaveLength(before)
+    await built.session.stop()
+  })
+
+  it('ignores a schedule answer nobody asked for', async () => {
+    const built = await ready()
+    expect(() => answer(built)).not.toThrow()
+    expect(published(built, topics.scheduleControl)).toHaveLength(0)
+    await built.session.stop()
+  })
+
+  it("never takes the app's schedule write for the appliance's schedule answer", async () => {
+    // The app writes to control/weeklyschedule; the answer is res/weeklyschedule.
+    // Read by the last segment alone, the app's write, which is itself a
+    // valid-looking schedule, would satisfy our read and become our write.
+    const built = await ready()
+    const writing = built.session.publishRecirculationSchedule(DEVICE_ID, false)
+    await drain()
+
+    const appsOwnWrite = {
+      clientID: 'NAVILINK-APP',
+      request: { command: Command.WEEKLY_SCHEDULE_CONTROL, control: { channelNumber: 1, weeklyControl: 1, weeklyScheduleList: [] } },
+    }
+    built.connection.deliver(topics.scheduleControl, appsOwnWrite)
+    await drain()
+    expect(published(built, topics.scheduleControl)).toHaveLength(0)
+
+    built.connection.deliver(`cmd/1/navilink-${MAC}/res/weeklyschedule`, scheduleFrame)
+    await writing
+    expect(published(built, topics.scheduleControl)).toHaveLength(1)
+    await built.session.stop()
   })
 })

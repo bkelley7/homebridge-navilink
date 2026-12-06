@@ -15,5 +15,6 @@ export * from './mqtt';
 export * from './mqtt-codec';
 export * from './protocol';
 export * from './rest';
+export * from './schedule';
 export * from './sigv4';
 export * from './topics';

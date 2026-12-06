@@ -373,12 +373,13 @@ describe('opening the page', () => {
 
   it('does not invent fitted hardware for an appliance nothing has described', async () => {
     const page = await load({ config: configured })
-    // Recirculation, an outdoor probe and a heating thermostat stay off until
-    // a sign-in says they exist. Offering them on a configuration-only card is
-    // how a tile that can never work gets ticked.
+    // Recirculation, the recirculation schedule, an outdoor probe and a
+    // heating thermostat stay off until a sign-in says they exist. Offering
+    // them on a configuration-only card is how a tile that can never work
+    // gets ticked.
     const disabled = page.byId('devices').descendants()
       .filter((node) => node.tagName === 'input' && node.disabled)
-    expect(disabled).toHaveLength(3)
+    expect(disabled).toHaveLength(4)
   })
 
   it('offers the heating sensors before a sign-in without claiming there is no loop', async () => {
@@ -498,6 +499,39 @@ describe('signing in', () => {
     const label = 'Heating temperature sensors (flow, return) (this appliance has no space-heating loop)'
     expect(page.option(label).disabled).toBe(true)
     expect(page.savedDevices()[0]).toMatchObject({ dhwSensors: true, heatingSensors: false })
+  })
+
+  it('offers the recirculation schedule switch only on a heater in a pump mode', async () => {
+    const signIn = async (recirculationSchedule: boolean): Promise<Page> => {
+      const request = jest.fn().mockResolvedValue({
+        devices: [discovered({
+          capabilities: {
+            dhw: true,
+            heating: false,
+            recirculation: false,
+            recirculationSchedule,
+            heatingSensors: false,
+            outdoorSensor: false,
+          },
+        })],
+      })
+      const page = await load({ request })
+      page.byId('email').value = 'someone@example.com'
+      page.byId('password').value = 'hunter2'
+      page.byId('discover').fire('click')
+      await page.settle()
+      return page
+    }
+
+    const none = await signIn(false)
+    const greyed = none.labels().find((text) => text.startsWith('Recirculation schedule switch'))
+    expect(greyed?.endsWith('(recirculation is set to None or HotButton on the heater)')).toBe(true)
+    expect(none.option(greyed ?? '').disabled).toBe(true)
+
+    const pump = await signIn(true)
+    const offered = pump.labels().find((text) => text.startsWith('Recirculation schedule switch'))
+    expect(offered).not.toMatch(/None or HotButton/)
+    expect(pump.option(offered ?? '').disabled).toBe(false)
   })
 
   it('turns off a choice the appliance turns out not to support', async () => {

@@ -35,6 +35,7 @@
 
 import type { TemperatureScale } from '../utils/temperature'
 import { encodeWireTemperature } from '../utils/temperature'
+import type { ScheduleDay } from './schedule'
 import type { TopicIdentity } from './topics'
 
 /**
@@ -69,6 +70,14 @@ export const Command = {
   HEAT_TEMPERATURE: 0x0200_0004,
   /** Start or stop the recirculation pump. */
   ON_DEMAND: 0x0200_0005,
+  /** Ask for the weekly schedule. Answered on `res/weeklyschedule`. */
+  WEEKLY_SCHEDULE: 0x0100_0006,
+  /**
+   * Write the weekly schedule and its enable flag, together.
+   *
+   * There is no flag-only form: see `api/schedule.ts`.
+   */
+  WEEKLY_SCHEDULE_CONTROL: 0x0200_0006,
 } as const
 
 /**
@@ -323,6 +332,73 @@ export function onDemandControl(input: ControlInput & { on: boolean }): Outbound
     mode: ControlMode.ON_DEMAND,
     param: [input.on ? OnOff.ON : OnOff.OFF],
   })
+}
+
+/**
+ * Ask one channel for its weekly schedule.
+ *
+ * The same `status` shape as a channel-status request, minus the unit range,
+ * on its own topic. The answer comes back on `res/weeklyschedule`, and has
+ * only been seen on the session topic this request nominates.
+ */
+export function weeklyScheduleRequest(input: {
+  context: RequestContext
+  topics: { scheduleRequest: string }
+  responseTopic: string
+  channelNumber: number
+}): OutboundFrame {
+  const { context, topics, responseTopic, channelNumber } = input
+  return {
+    topic: topics.scheduleRequest,
+    payload: envelope({
+      context,
+      request: {
+        ...addressing(context, Command.WEEKLY_SCHEDULE),
+        status: { channelNumber },
+      },
+      requestTopic: topics.scheduleRequest,
+      responseTopic,
+    }),
+  }
+}
+
+/**
+ * Switch the recirculation schedule on or off, carrying the schedule as it is.
+ *
+ * `days` must be a schedule just read from this appliance and passed through
+ * `parseWeeklySchedule`, never one built or remembered: this frame replaces
+ * the appliance's whole week. The shape, including no `mode` or `param`, is
+ * what the NaviLink app sends.
+ */
+export function weeklyScheduleControl(input: {
+  context: RequestContext
+  topics: { scheduleControl: string }
+  responseTopic: string
+  channelNumber: number
+  on: boolean
+  days: readonly ScheduleDay[]
+}): OutboundFrame {
+  const { context, topics, responseTopic, channelNumber, on, days } = input
+  return {
+    topic: topics.scheduleControl,
+    payload: envelope({
+      context,
+      request: {
+        ...addressing(context, Command.WEEKLY_SCHEDULE_CONTROL),
+        control: {
+          channelNumber,
+          weeklyControl: on ? OnOff.ON : OnOff.OFF,
+          weeklyScheduleList: days.map((day) => ({
+            day: day.day,
+            schdCnt: day.schdCnt,
+            schdList: day.schdList.map((slot) => ({ ...slot })),
+          })),
+        },
+      },
+      requestTopic: topics.scheduleControl,
+      responseTopic,
+    }),
+  }
 }
 
 /**

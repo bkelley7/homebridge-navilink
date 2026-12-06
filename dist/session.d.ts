@@ -145,6 +145,12 @@ export declare class NaviLinkSession {
      * credential refresh during a lockout does not forget it.
      */
     private readonly controlGate;
+    /** True once the weekly-schedule answer topics are subscribed on this connection. */
+    private scheduleSubscribed;
+    /** Gateways (by MAC) with a schedule read-then-write in flight. */
+    private readonly scheduleBusy;
+    /** The schedule read waiting for its answer, per gateway MAC. */
+    private readonly scheduleWaiters;
     /** Gateways already warned about as offline, so an hourly refresh does not repeat it. */
     private readonly warnedOffline;
     /** Configured gateways already warned about as missing from the account. */
@@ -192,6 +198,39 @@ export declare class NaviLinkSession {
      * {@link handleControlFailure}.
      */
     publishControl(deviceId: string, spec: ControlSpec): Promise<void>;
+    /**
+     * Make recirculation follow its weekly schedule, or run all the time.
+     *
+     * The protocol has no flag-only command: the write carries the whole week
+     * (see `api/schedule.ts`). So this reads the schedule from the appliance
+     * first, refuses unless it parses exactly, and writes it back with only the
+     * flag changed. Never a remembered copy: the schedule may have been edited
+     * in the NaviLink app since, and writing an old copy back would silently
+     * undo that edit.
+     *
+     * One at a time per gateway, so two quick presses cannot interleave a read
+     * of one with the write of the other. The read is not a control command
+     * and takes no slot from the control gate; the write does, after the read.
+     */
+    publishRecirculationSchedule(deviceId: string, on: boolean): Promise<void>;
+    /**
+     * Ask for status right after a control.
+     *
+     * A PUBACK only means the broker has it. Confirmation that the appliance
+     * acted is a status frame, and asking for one now closes the loop in a
+     * second or two rather than at the next poll. The appliance's own
+     * post-control frame has been observed carrying the pre-control value, so
+     * this deliberately asks again rather than trusting it. A failed ask must
+     * not fail the HomeKit write: the command was already accepted.
+     */
+    private confirmControl;
+    /**
+     * Read one channel's weekly schedule, or throw saying why it cannot be trusted.
+     *
+     * Every failure is a {@link ControlRejectedError} ending in "nothing sent",
+     * because each one is the reason a schedule write did not happen.
+     */
+    private readWeeklySchedule;
     /** True when this gateway is known and the live connection is up. */
     private isControllable;
     /**
@@ -291,6 +330,15 @@ export declare class NaviLinkSession {
      * a setpoint changed elsewhere reaches HomeKit without being asked for.
      */
     private gatewayForTopic;
+    /**
+     * A weekly-schedule answer.
+     *
+     * Only ever consumed by a schedule read in flight; nothing about the
+     * schedule is kept between switch presses (see
+     * {@link publishRecirculationSchedule}). An answer for another channel is
+     * not this read's answer.
+     */
+    private handleWeeklySchedule;
     /**
      * A command some client sent this gateway, seen on its control topic.
      *

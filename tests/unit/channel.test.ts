@@ -269,6 +269,38 @@ describe('decodeChannel', () => {
     expect(decoded.recirculationOn).toBe(true)
   })
 
+  it('reads the recirculation schedule flag: 1 follows the schedule, 2 runs always', () => {
+    const on = decodeChannel({ info, status: { channelNumber: 1, raw: { ...status.raw, weeklyControl: 1 } } })!
+    const off = decodeChannel({ info, status: { channelNumber: 1, raw: { ...status.raw, weeklyControl: 2 } } })!
+
+    expect(on.recirculationScheduleOn).toBe(true)
+    expect(on.recirculationScheduleKnown).toBe(true)
+    expect(off.recirculationScheduleOn).toBe(false)
+    expect(off.recirculationScheduleKnown).toBe(true)
+  })
+
+  it('treats a missing or zero schedule flag as unknown, not as off', () => {
+    const zero = decodeChannel({ info, status: { channelNumber: 1, raw: { ...status.raw, weeklyControl: 0 } } })!
+    const { weeklyControl: _omitted, ...rest } = status.raw
+    const absent = decodeChannel({ info, status: { channelNumber: 1, raw: rest } })!
+
+    expect(zero.recirculationScheduleKnown).toBe(false)
+    expect(absent.recirculationScheduleKnown).toBe(false)
+  })
+
+  it.each([
+    // As recorded from an NPE-240A2 in each recirculation setting it offers.
+    ['None', 2, false],
+    ['HotButton', 1, false],
+    ['a pump the heater runs itself (Always, Intelligent or Weekly)', 3, true],
+  ])('supports the schedule switch for %s', (_setting, onDemandUse, supported) => {
+    const described = { channelNumber: 1, raw: { ...info.raw, onDemandUse } }
+    // weeklyControl reads 1 in every one of those settings, so it decides nothing.
+    const decoded = decodeChannel({ info: described, status: { channelNumber: 1, raw: { ...status.raw, weeklyControl: 1 } } })!
+
+    expect(decoded.recirculationScheduleSupported).toBe(supported)
+  })
+
   it('surfaces a fault code', () => {
     const faulted = {
       channelNumber: 1,

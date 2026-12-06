@@ -24,8 +24,10 @@
  * {@link hasDomesticHotWater} for `DHWUse`.
  */
 Object.defineProperty(exports, "__esModule", { value: true });
-exports.OPTIONAL_READINGS = exports.WATER_PROBES = void 0;
+exports.OPTIONAL_READINGS = exports.WATER_PROBES = exports.ON_DEMAND_USE_PUMP = void 0;
 exports.isFlagOn = isFlagOn;
+exports.isKnownFlag = isKnownFlag;
+exports.hasRecirculationPumpMode = hasRecirculationPumpMode;
 exports.waterProbeWireValues = waterProbeWireValues;
 exports.parseChannelInfo = parseChannelInfo;
 exports.parseChannelStatus = parseChannelStatus;
@@ -86,6 +88,25 @@ const FLAG_ON = 1;
 /** True for a flag field the appliance set to its "on" value. */
 function isFlagOn(value) {
     return value === FLAG_ON;
+}
+/** True for a flag the appliance set to on or off, rather than `0` (unknown) or absent. */
+function isKnownFlag(value) {
+    return value === FLAG_ON || value === 2;
+}
+/**
+ * `onDemandUse` when recirculation is a pump the appliance runs by itself.
+ *
+ * `onDemandUse` is not a plain flag on an NPE2: `1` is a HotButton, `2` no
+ * recirculation, `3` an internal or external pump the heater runs itself,
+ * set to Always, Intelligent or Weekly (see the NPE-240A2 fixtures). Only the
+ * pump modes have a weekly schedule to follow, so only they get the schedule
+ * switch. Always, Intelligent and Weekly are indistinguishable in every frame
+ * the cloud sends, so the switch cannot be narrowed further than this.
+ */
+exports.ON_DEMAND_USE_PUMP = 3;
+/** True when the appliance's recirculation is a self-running pump (internal or external). */
+function hasRecirculationPumpMode(description) {
+    return description.onDemandUse === exports.ON_DEMAND_USE_PUMP;
 }
 /**
  * True for a probe reading the appliance is not actually making.
@@ -307,6 +328,13 @@ function decodeChannel(input) {
         recirculationEquipped: isFlagOn(description.onDemandUse)
             || isFlagOn(description.recirculationUse),
         recirculationOn: isFlagOn(state.onDemandUseFlag),
+        // Confirmed on an NPE-240A2 by toggling the NaviLink app's schedule
+        // switch: `1` while recirculation follows the schedule, `2` while it runs
+        // all the time. It reads 1 in None and HotButton too, so whether a
+        // schedule applies at all comes from `onDemandUse`.
+        recirculationScheduleOn: isFlagOn(state.weeklyControl),
+        recirculationScheduleKnown: isKnownFlag(state.weeklyControl),
+        recirculationScheduleSupported: hasRecirculationPumpMode(description),
         readings: readUnitReadings(unit, faulted),
         observedAt: now,
     };

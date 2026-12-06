@@ -93,6 +93,19 @@ export class ControlGate {
     this.assertUnlocked(slot)
   }
 
+  /**
+   * Throw if a command to this gateway would be refused now, without taking
+   * a slot.
+   *
+   * For a command that has to read before it writes: the read is not a
+   * control command, so it must not take the slot, but a locked-out or
+   * closed gateway should not be read from either.
+   */
+  check(mac: string): void {
+    this.assertOpen()
+    this.assertUnlocked(this.slotFor(mac))
+  }
+
   /** Record a lockout the cloud reported for this gateway. */
   lock(mac: string): void {
     this.slotFor(mac).lockedUntil = this.now() + this.options.lockoutMs

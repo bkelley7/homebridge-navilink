@@ -12,6 +12,7 @@ A checklist of what is built. The plugin aims to cover everything about a Navien
 - ✅ **Heating thermostat:** the space-heating flow temperature. This is the boiler's water temperature, not a room thermostat. Opt-in, because inventing a heating control nobody asked for is how a house gets cold
 - ✅ **Power switch:** on and off, with switching *off* refused unless `options.allowPowerOff` is on
 - ✅ **Recirculation switch:** starts the on-demand pump, so hot water reaches the tap without running it first. Offered only where the appliance reports HotButton recirculation. The tile turns itself off when the appliance stops the pump
+- ✅ **Recirculation schedule switch:** the NaviLink app's scheduled-recirculation toggle. On follows the weekly schedule; off recirculates all the time. Offered only where the heater runs a recirculation pump itself (not None or HotButton), and meant for a heater set to a weekly schedule. The schedule is read and written back unchanged, and nothing is sent if it cannot be read exactly
 - ✅ **Fault sensor:** a contact sensor that opens and logs on an error code, so HomeKit can notify you. The code and sub-code go to the log once per change (`error 12.3`, then `fault cleared`)
 - ✅ **Temperature sensors:** hot water in and out, and heating flow and return, as two separate choices. The heating pair is not offered on a water heater, which has no heating loop. Each sensor disables itself if the appliance does not report it
 - ✅ **Outdoor temperature sensor,** for an installation with a probe fitted for weather compensation
@@ -65,7 +66,7 @@ Planned, in roughly this order. None of it is committed to a date:
 
 ## Not planned
 
-- ❌ **Weekly schedules and programmes.** The NaviLink app does these properly, and HomeKit has no vocabulary for them. A second scheduler would disagree with the app. That is worse than having none.
+- ❌ **Editing weekly schedules and programmes.** The NaviLink app does these properly, and HomeKit has no vocabulary for them. A second scheduler would disagree with the app. That is worse than having none. Turning the schedule on or off is built; see above.
 - ❌ **Commissioning, DIP switches and installer settings.** Present in the protocol, read-only here. A home-automation plugin has no business writing them
 - ❌ **Descaling and maintenance reminders.** Better where the service history is
 - ❌ **A local-only mode.** A NaviLink gateway has no local interface. If Navien ships one, this changes.
@@ -78,6 +79,7 @@ Planned, in roughly this order. None of it is committed to a date:
 | `heating` | Thermostat, heat-only. Setpoint is the flow target (the boiler's water temperature); current is the supply temperature |
 | `power` | Switch |
 | `recirculation` | Switch |
+| `recirculationSchedule` | Switch. On follows the weekly schedule; off recirculates always |
 | `fault` | ContactSensor, open on an error code |
 | `dhwSensors` | Two TemperatureSensors: hot water out and in |
 | `heatingSensors` | Two TemperatureSensors: heating flow and return |

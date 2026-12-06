@@ -1,0 +1,178 @@
+/**
+ * Copyright (c) 2026 tbaur
+ *
+ * Licensed under the Apache License, Version 2.0
+ * See LICENSE file for full license text
+ *
+ * @fileoverview The recirculation schedule switch.
+ *
+ * Mirrors the NaviLink app's scheduled-recirculation toggle, with the same
+ * sense. **On**: the pump follows the weekly schedule set in the app. **Off**:
+ * it recirculates all the time. The schedule itself is never edited here. A
+ * HomeKit user who wants "always hot" overnight, or for guests, flips one
+ * tile instead of opening the app.
+ *
+ * ## Only on a heater whose recirculation can follow a schedule
+ *
+ * `weeklyControl` is reported in every recirculation setting, including None
+ * and HotButton, so it cannot decide this on its own. `onDemandUse: 3` means
+ * the heater runs an internal or external pump itself, which is the only
+ * setting with a schedule to follow; see `ON_DEMAND_USE_PUMP` in
+ * `api/channel.ts`. Anywhere else the switch says so once, reads as No
+ * Response, and a press sends nothing.
+ *
+ * The heater's Always, Intelligent and Weekly settings look identical in
+ * every frame the cloud sends, so this cannot tell them apart. The toggle
+ * means something only in Weekly, which the settings page says.
+ *
+ * ## A press is a read and a write
+ *
+ * The protocol cannot set the flag alone, so the session reads the schedule
+ * and sends it back unchanged with the new flag (see `api/schedule.ts`). If
+ * the schedule cannot be read exactly, nothing is sent and the tile springs
+ * back. The log says why.
+ *
+ * ## A press holds the tile until the appliance agrees
+ *
+ * As with the other switches: the appliance's first status frame after a
+ * command has been seen still carrying the state from before it. See
+ * `press-hold.ts`.
+ */
+
+import type { CharacteristicValue, Service } from 'homebridge'
+
+import type { ChannelObservation, RefreshReason } from '../types'
+import { ControlRejectedError, describeError, forLog } from '../utils'
+import { BaseAccessory } from './base-accessory'
+import type { AccessoryInit } from './host'
+import { PressHold } from './press-hold'
+
+/** Scheduled recirculation on or off, as a HomeKit switch. */
+export class RecirculationScheduleAccessory extends BaseAccessory {
+  private readonly service: Service
+
+  /** The last reason already logged for being unusable, so each is said once. */
+  private warnedReason: string | undefined
+
+  /** A press the appliance has not confirmed yet. */
+  private readonly hold = new PressHold(() => this.restore())
+
+  constructor(init: AccessoryInit) {
+    super(init)
+    const { Characteristic, Service: HapService } = this.host.hap
+    this.service = this.requireService(HapService.Switch)
+    this.service.setCharacteristic(Characteristic.Name, this.displayName)
+    this.service
+      .getCharacteristic(Characteristic.On)
+      .onGet(() => this.readOn())
+      .onSet(async (value) => this.writeOn(value))
+  }
+
+  private readOn(): CharacteristicValue {
+    const observation = this.requireObservedState()
+    if (unusableReason(observation) !== undefined) {
+      // No schedule to follow, or no flag reported: there is no honest value,
+      // and No Response is the answer that prompts someone to look.
+      throw this.communicationFailure()
+    }
+    return this.hold.value ?? observation.recirculationScheduleOn
+  }
+
+  private async writeOn(value: CharacteristicValue): Promise<void> {
+    const wantOn = value === true
+    // A write needs a live reading, not one carried over a restart.
+    const observation = this.host.observationFor(this.deviceId)
+    if (observation === undefined) {
+      this.host.log.debug(`${forLog(this.displayName)}: schedule state unknown`)
+      throw this.communicationFailure()
+    }
+    if (this.declineIfReadOnly()) {
+      this.restore()
+      return
+    }
+    const reason = unusableReason(observation)
+    if (reason !== undefined) {
+      this.warnUnusable(reason)
+      throw this.communicationFailure()
+    }
+    if ((this.hold.value ?? observation.recirculationScheduleOn) === wantOn) {
+      // Not just tidiness: every press rewrites the whole week, so a press
+      // that changes nothing is a write worth not making.
+      this.host.log.debug(
+        `${forLog(this.displayName)}: already ${wantOn ? 'on schedule' : 'always on'}; nothing sent`,
+      )
+      return
+    }
+    // Held from before the command leaves, because the stale frame can
+    // arrive while the read and the write are still in flight.
+    this.hold.start(wantOn)
+    await this.completeWithinBudget('recirculation schedule', async () => {
+      try {
+        await this.host.control(this.deviceId).setRecirculationSchedule(wantOn)
+        this.host.noteOptimisticWrite(this.deviceId, { recirculationScheduleOn: wantOn })
+        this.logAction(wantOn ? 'RECIRCULATE ON SCHEDULE' : 'RECIRCULATE ALWAYS')
+      } catch (error) {
+        this.hold.end()
+        const detail = error instanceof ControlRejectedError ? error.message : describeError(error)
+        this.warnWriteFailure(`schedule change failed: ${detail}`)
+        this.restore()
+      }
+    })
+  }
+
+  protected override updateFromObservation(
+    observation: ChannelObservation,
+    reason: RefreshReason,
+  ): void {
+    const unusable = unusableReason(observation)
+    if (unusable !== undefined) {
+      // `readOn` refuses while unusable, so the tile is No Response.
+      this.hold.end()
+      this.warnUnusable(unusable)
+      return
+    }
+    // Usable again (the heater's setting changed back): a later change away
+    // deserves its own line.
+    this.warnedReason = undefined
+    if (!this.hold.accepts(observation.recirculationScheduleOn, reason)) {
+      return
+    }
+    this.publish(this.service, this.host.hap.Characteristic.On, observation.recirculationScheduleOn)
+  }
+
+  override stop(): void {
+    this.hold.end()
+    super.stop()
+  }
+
+  private restore(): void {
+    // Republishes what a read would answer and sends nothing.
+    const observation = this.host.readableObservationFor(this.deviceId)
+    if (observation === undefined || unusableReason(observation) !== undefined) {
+      return
+    }
+    this.service.updateCharacteristic(
+      this.host.hap.Characteristic.On,
+      observation.recirculationScheduleOn,
+    )
+  }
+
+  private warnUnusable(reason: string): void {
+    if (this.warnedReason === reason) {
+      return
+    }
+    this.warnedReason = reason
+    this.host.log.warn(`${forLog(this.displayName)}: ${reason}`)
+  }
+}
+
+/** Why the switch cannot be used with this observation, or undefined if it can. */
+function unusableReason(observation: ChannelObservation): string | undefined {
+  if (!observation.recirculationScheduleSupported) {
+    return 'recirculation is not in a scheduled pump mode (set to None or HotButton on the heater)'
+  }
+  if (!observation.recirculationScheduleKnown) {
+    return 'no recirculation schedule reported'
+  }
+  return undefined
+}

@@ -26,6 +26,21 @@ import type { ApplianceFamily, ChannelObservation } from '../types';
 import { type TemperatureScale } from '../utils/temperature';
 /** True for a flag field the appliance set to its "on" value. */
 export declare function isFlagOn(value: unknown): boolean;
+/** True for a flag the appliance set to on or off, rather than `0` (unknown) or absent. */
+export declare function isKnownFlag(value: unknown): boolean;
+/**
+ * `onDemandUse` when recirculation is a pump the appliance runs by itself.
+ *
+ * `onDemandUse` is not a plain flag on an NPE2: `1` is a HotButton, `2` no
+ * recirculation, `3` an internal or external pump the heater runs itself,
+ * set to Always, Intelligent or Weekly (see the NPE-240A2 fixtures). Only the
+ * pump modes have a weekly schedule to follow, so only they get the schedule
+ * switch. Always, Intelligent and Weekly are indistinguishable in every frame
+ * the cloud sends, so the switch cannot be narrowed further than this.
+ */
+export declare const ON_DEMAND_USE_PUMP = 3;
+/** True when the appliance's recirculation is a self-running pump (internal or external). */
+export declare function hasRecirculationPumpMode(description: Readonly<Record<string, unknown>>): boolean;
 /** The four probes in the water: hot water out and in, heating flow and return. */
 export declare const WATER_PROBES: readonly ["dhwOutlet", "dhwInlet", "heatSupply", "heatReturn"];
 /** @see WATER_PROBES */
