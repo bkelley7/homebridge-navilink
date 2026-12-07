@@ -19,6 +19,7 @@ import externalAlways from '../fixtures/npe-240a2.channelinfo.external-always.js
 import externalHotButton from '../fixtures/npe-240a2.channelinfo.external-hotbutton.json'
 import externalIntelligent from '../fixtures/npe-240a2.channelinfo.external-intelligent.json'
 import externalWeekly from '../fixtures/npe-240a2.channelinfo.external-weekly.json'
+import externalWeeklyPcbPump from '../fixtures/npe-240a2.channelinfo.external-weekly-pcb-pump.json'
 import internalAlways from '../fixtures/npe-240a2.channelinfo.internal-always.json'
 import internalIntelligent from '../fixtures/npe-240a2.channelinfo.internal-intelligent.json'
 import internalWeekly from '../fixtures/npe-240a2.channelinfo.internal-weekly.json'
@@ -74,6 +75,7 @@ describe('the NPE-240A2 recirculation settings, as recorded', () => {
     { setting: 'External: Always', frame: externalAlways, onDemandUse: 3, panelDipSwitchInfo: 2, hotButton: false },
     { setting: 'External: Intelligent', frame: externalIntelligent, onDemandUse: 3, panelDipSwitchInfo: 2, hotButton: false },
     { setting: 'External: Weekly', frame: externalWeekly, onDemandUse: 3, panelDipSwitchInfo: 2, hotButton: false },
+    { setting: 'External: Weekly, pump wired to the PCB', frame: externalWeeklyPcbPump, onDemandUse: 3, panelDipSwitchInfo: 6, hotButton: false },
     { setting: 'External: HotButton', frame: externalHotButton, onDemandUse: 1, panelDipSwitchInfo: 0, hotButton: true },
   ]
 
@@ -101,6 +103,19 @@ describe('the NPE-240A2 recirculation settings, as recorded', () => {
     }
     expect(settingFields(always)).toEqual(settingFields(weekly))
     expect(settingFields(intelligent)).toEqual(settingFields(weekly))
+  })
+
+  it('tells a separate pump wired to the PCB only by panelDipSwitchInfo, and still offers the schedule switch', () => {
+    // Answering yes to the heater's question about a separate external pump
+    // connected to the PCB added 4 to panelDipSwitchInfo (2 to 6) and changed
+    // nothing else. onDemandUse, which the switches go by, stayed 3.
+    const { panelDipSwitchInfo: withPump, ...pumpRest } = describedBy(externalWeeklyPcbPump).raw
+    const { panelDipSwitchInfo: without, ...rest } = describedBy(externalWeekly).raw
+    expect([without, withPump]).toEqual([2, 6])
+    expect(pumpRest).toEqual(rest)
+    expect(
+      decodeChannel({ info: describedBy(externalWeeklyPcbPump), status })!.recirculationScheduleSupported,
+    ).toBe(true)
   })
 
   it('reads DHWUse as a live value, set only in the capture taken mid-flow', () => {

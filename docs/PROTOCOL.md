@@ -211,14 +211,17 @@ Note that `avg*` fields are the channel average across units, while `current*` i
 
 ### Recirculation settings, as an NPE-240A2 reports them
 
-An NPE-240A2 is set, on the heater, to one of eight recirculation modes. Captured in each, two `channelinfo` fields change:
+An NPE-240A2 is set, on the heater, to one of eight recirculation modes. Internal and External are not about where the pump is: Internal recirculates only through the heater, to keep it warm, and External through a recirculation loop plumbed around the house. Either way the heater runs its built-in pump. Setting it up, the heater also asks whether a separate external pump is connected to its PCB. Captured in each, two `channelinfo` fields change:
 
 | Setting on the heater | `onDemandUse` | `panelDipSwitchInfo` |
 | --- | --- | --- |
 | None | 2 | 0 |
 | Internal: Always, Intelligent or Weekly | 3 | 1 |
 | External: Always, Intelligent or Weekly | 3 | 2 |
+| External: Weekly, separate pump connected to the PCB | 3 | 6 |
 | External: HotButton | 1 | 0 |
+
+All but the PCB row were captured with that question answered no. Answering yes changed `panelDipSwitchInfo` alone, from `2` to `6`, which fits a bitmask: `1` internal, `2` external loop, `4` a separate pump on the PCB. Nothing the plugin reads changes with it.
 
 So `onDemandUse` is not a plain flag on this family: `1` is a HotButton, `3` a pump the heater runs itself, `2` none. The recirculation switch's check, `onDemandUse: 1` or `recirculationUse: 1`, therefore means a HotButton installation specifically, which matches the NHW700-199AE fixture. `recirculationUse` read `2` in all eight settings, as it does on the NCB-240E; no capture has yet shown it as `1`, so which setting gives that is not known.
 

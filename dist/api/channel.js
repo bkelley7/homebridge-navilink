@@ -104,8 +104,11 @@ function isKnownFlag(value) {
  * `onDemandUse` when recirculation is a pump the appliance runs by itself.
  *
  * `onDemandUse` is not a plain flag on an NPE2: `1` is a HotButton, `2` no
- * recirculation, `3` an internal or external pump the heater runs itself,
- * set to Always, Intelligent or Weekly (see the NPE-240A2 fixtures). Only the
+ * recirculation, `3` a pump the heater runs itself, set to Always,
+ * Intelligent or Weekly (see the NPE-240A2 fixtures). That holds for Internal
+ * and External alike (through the heater only, or a loop around the house),
+ * and with or without a separate pump on the PCB, which only
+ * `panelDipSwitchInfo` shows. Only the
  * pump modes have a weekly schedule to follow, so only they get the schedule
  * switch. Always, Intelligent and Weekly are indistinguishable in every frame
  * the cloud sends, so the switch cannot be narrowed further than this.
@@ -119,7 +122,7 @@ exports.ON_DEMAND_USE_PUMP = 3;
  * this only with a capture from that family.
  */
 exports.SCHEDULE_FAMILIES = new Set(['NPE2']);
-/** True when the appliance's recirculation is a self-running pump (internal or external). */
+/** True when the appliance's recirculation is a pump it runs itself (Internal or External). */
 function hasRecirculationPumpMode(description) {
     return description.onDemandUse === exports.ON_DEMAND_USE_PUMP;
 }

@@ -16,7 +16,7 @@
  *
  * `weeklyControl` is reported in every recirculation setting, including None
  * and HotButton, so it cannot decide this on its own. `onDemandUse: 3` means
- * the heater runs an internal or external pump itself, which is the only
+ * the heater runs a recirculation pump itself, which is the only
  * setting with a schedule to follow; see `ON_DEMAND_USE_PUMP` in
  * `api/channel.ts`. Anywhere else the switch says so once, reads as No
  * Response, and a press sends nothing.

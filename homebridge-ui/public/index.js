@@ -57,7 +57,7 @@
     { key: 'recirculation', label: 'HotButton recirculation switch', requires: 'recirculation' },
     // Shown only for the family the schedule write has been tested on, and
     // enabled where recirculation is a pump the heater runs itself
-    // (`onDemandUse: 3`), internal or external: not None or HotButton. The
+    // (`onDemandUse: 3`), Internal or External: not None or HotButton. The
     // heater's Always, Intelligent and Weekly settings cannot be told apart
     // from the cloud, and the NaviLink app shows its toggle in all three.
     {
