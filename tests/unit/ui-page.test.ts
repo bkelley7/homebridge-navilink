@@ -268,7 +268,7 @@ describe('opening the page', () => {
 
   it('does not offer hardware the saved configuration never enabled', async () => {
     const page = await load({ config: configured })
-    expect(page.option('Recirculation switch (no recirculation pump is fitted)').disabled)
+    expect(page.option('HotButton recirculation switch (this appliance does not report HotButton recirculation)').disabled)
       .toBe(true)
     expect(page.option('Outdoor temperature (no outdoor sensor is fitted)').disabled)
       .toBe(true)
@@ -289,7 +289,7 @@ describe('opening the page', () => {
         }],
       }],
     })
-    expect(page.option('Recirculation switch').disabled).toBe(false)
+    expect(page.option('HotButton recirculation switch').disabled).toBe(false)
     expect(page.option('Outdoor temperature').disabled).toBe(false)
     expect(page.option('Heating thermostat').disabled).toBe(false)
   })
@@ -464,8 +464,8 @@ describe('signing in', () => {
     page.byId('discover').fire('click')
     await page.settle()
 
-    const label = page.labels().find((text) => text.startsWith('Recirculation switch'))
-    expect(label).toBe('Recirculation switch (no recirculation pump is fitted)')
+    const label = page.labels().find((text) => text.startsWith('HotButton recirculation switch'))
+    expect(label).toBe('HotButton recirculation switch (this appliance does not report HotButton recirculation)')
     expect(page.option(label ?? '').disabled).toBe(true)
   })
 

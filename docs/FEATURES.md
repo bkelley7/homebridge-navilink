@@ -11,7 +11,7 @@ A checklist of what is built. The plugin aims to cover everything about a Navien
 - ✅ **Hot water thermostat:** the domestic hot water setpoint, reading the actual outlet temperature, bounded by the range the installer set
 - ✅ **Heating thermostat:** the space-heating flow temperature. This is the boiler's water temperature, not a room thermostat. Opt-in, because inventing a heating control nobody asked for is how a house gets cold
 - ✅ **Power switch:** on and off, with switching *off* refused unless `options.allowPowerOff` is on
-- ✅ **Recirculation switch:** starts the on-demand pump, so hot water reaches the tap without running it first. Offered only where a pump is fitted and commissioned. The tile turns itself off when the appliance stops the pump
+- ✅ **Recirculation switch:** starts the on-demand pump, so hot water reaches the tap without running it first. Offered only where the appliance reports HotButton recirculation. The tile turns itself off when the appliance stops the pump
 - ✅ **Fault sensor:** a contact sensor that opens and logs on an error code, so HomeKit can notify you. The code and sub-code go to the log once per change (`error 12.3`, then `fault cleared`)
 - ✅ **Temperature sensors:** hot water in and out, and heating flow and return, as two separate choices. The heating pair is not offered on a water heater, which has no heating loop. Each sensor disables itself if the appliance does not report it
 - ✅ **Outdoor temperature sensor,** for an installation with a probe fitted for weather compensation

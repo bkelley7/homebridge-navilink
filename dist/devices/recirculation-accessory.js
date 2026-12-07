@@ -26,9 +26,12 @@
  * carrying the state from before it, so a press holds the tile for a few
  * seconds. See `press-hold.ts`.
  *
- * ## It disables itself on hardware that has no pump
+ * ## It disables itself without HotButton recirculation
  *
- * Whether a pump is fitted is only knowable from a live `channelinfo` frame,
+ * That covers an appliance with no pump, and one whose pump the appliance
+ * runs itself (an NPE-240A2 set to Always, Intelligent or Weekly), where a
+ * press would be ignored. Whether HotButton recirculation is set is only
+ * knowable from a live `channelinfo` frame,
  * which arrives after accessories are registered. So the accessory can be
  * configured on an appliance that cannot do it, and when that turns out to be
  * the case it says so once and reports No Response from then on. Silently
@@ -42,7 +45,7 @@ const press_hold_1 = require("./press-hold");
 /** Hot water recirculation, as a HomeKit switch. */
 class RecirculationAccessory extends base_accessory_1.BaseAccessory {
     service;
-    /** Undefined until the first frame says whether a pump is fitted. */
+    /** Undefined until the first frame says whether HotButton recirculation is set. */
     isEquipped;
     hasWarnedNotEquipped = false;
     /** A press the appliance has not confirmed yet. */
@@ -78,7 +81,7 @@ class RecirculationAccessory extends base_accessory_1.BaseAccessory {
             return;
         }
         if (equipped === false) {
-            this.host.log.info(`${(0, utils_1.forLog)(this.displayName)}: no recirculation pump`);
+            this.host.log.info(`${(0, utils_1.forLog)(this.displayName)}: no HotButton recirculation`);
             this.service.updateCharacteristic(this.host.hap.Characteristic.On, false);
             return;
         }
@@ -101,7 +104,7 @@ class RecirculationAccessory extends base_accessory_1.BaseAccessory {
     updateFromObservation(observation, reason) {
         this.isEquipped = observation.recirculationEquipped;
         if (!observation.recirculationEquipped) {
-            // `readOn` refuses while no pump is fitted, so the tile is No Response.
+            // `readOn` refuses without HotButton recirculation, so the tile is No Response.
             this.hold.end();
             this.warnNotEquipped();
             return;
@@ -135,7 +138,7 @@ class RecirculationAccessory extends base_accessory_1.BaseAccessory {
             return;
         }
         this.hasWarnedNotEquipped = true;
-        this.host.log.warn(`${(0, utils_1.forLog)(this.displayName)}: no recirculation pump`);
+        this.host.log.warn(`${(0, utils_1.forLog)(this.displayName)}: no HotButton recirculation`);
     }
 }
 exports.RecirculationAccessory = RecirculationAccessory;

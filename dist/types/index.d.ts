@@ -265,7 +265,11 @@ export interface ChannelObservation {
     heatSupply?: number;
     heatReturn?: number;
     outdoor?: number;
-    /** True when a recirculation pump is fitted and enabled in commissioning. */
+    /**
+     * True when recirculation is set to HotButton (`onDemandUse` or
+     * `recirculationUse` is 1). False with no pump, and with a pump the
+     * appliance runs itself (`onDemandUse: 3` on an NPE-240A2).
+     */
     recirculationEquipped: boolean;
     /** True when recirculation is running now. */
     recirculationOn: boolean;
