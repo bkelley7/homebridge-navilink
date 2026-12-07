@@ -92,7 +92,7 @@ Starts the on-demand hot water recirculation pump, so hot water reaches a distan
 
 The appliance's first status frame after a press can still show the state from before it. For up to 10 seconds after a press, the tile ignores a frame that disagrees and stays where you put it, until a frame confirms the press. If none does, it shows what the appliance last reported.
 
-The settings page offers this only where the appliance reports a pump (`onDemandUse` or `recirculationUse`). If you configure it by hand on an appliance without one, it disables itself and logs `no recirculation pump`.
+The settings page offers this only where the appliance reports HotButton recirculation (`onDemandUse` or `recirculationUse` reads `1`). That leaves out an appliance with no pump, and one whose pump it runs itself, such as an NPE-240A2 set to Always, Intelligent or Weekly, where a HotButton press is ignored. If you configure it by hand on such an appliance, it disables itself and logs `no HotButton recirculation`.
 
 ### Fault sensor (`fault`)
 
