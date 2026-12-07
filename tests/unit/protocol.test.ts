@@ -28,6 +28,7 @@ import {
 import { parseWeeklySchedule, type ScheduleDay } from '../../src/api/schedule'
 import { buildTopics, responseTopic } from '../../src/api/topics'
 import scheduleFrame from '../fixtures/npe-240a2.weeklyschedule.json'
+import appScheduleWrite from '../fixtures/npe-240a2.weeklyschedule-control.app.json'
 
 const context: RequestContext = {
   macAddress: 'a1b2c3d4e5f6',
@@ -304,6 +305,37 @@ describe('the weekly schedule', () => {
       if (!reread.ok) {throw new Error(reread.problems.join('; '))}
       expect(reread.schedule.days).toEqual(days)
     }
+  })
+
+  it("matches the NaviLink app's own write, key for key and day for day", () => {
+    // The app's write and the read answer were recorded in the same session,
+    // carrying the same week; the fixtures carry the same invented times.
+    // Only sessionID, a timestamp, can differ. Key order is not compared: the
+    // app's own order changes from one write to the next.
+    const appContext: RequestContext = {
+      macAddress: 'a1b2c3d4e5f6',
+      deviceType: 2,
+      homeSeq: '200000',
+      userSeq: '100000',
+      clientId: 'navilink-app-client',
+      additionalValue: '',
+    }
+    const frame = weeklyScheduleControl({
+      context: appContext,
+      topics: buildTopics(appContext),
+      responseTopic: responseTopic(appContext, 'weeklyschedule'),
+      channelNumber: 1,
+      on: false,
+      days,
+    })
+    const mine = JSON.parse(frame.payload) as Record<string, unknown>
+    const { sessionID: mySession, ...myRest } = mine
+    const { sessionID: appSession, ...appRest } = appScheduleWrite as Record<string, unknown>
+    expect(frame.topic).toBe(appScheduleWrite.requestTopic)
+    expect(myRest).toEqual(appRest)
+    expect(typeof mySession).toBe(typeof appSession)
+    expect(String(mySession)).toMatch(/^[0-9]{13}$/)
+    expect(appScheduleWrite.request.control.weeklyScheduleList.map((day) => day.day)).toEqual([7, 6, 5, 4, 3, 2, 1])
   })
 
   it('copies the schedule, so a caller editing its array afterwards changes nothing sent', () => {

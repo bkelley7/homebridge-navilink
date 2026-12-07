@@ -1,0 +1,265 @@
+{
+  "requestTopic": "cmd/2/navilink-a1b2c3d4e5f6/control/weeklyschedule",
+  "protocolVersion": 1,
+  "sessionID": "1700000003000",
+  "request": {
+    "additionalValue": "",
+    "deviceType": 2,
+    "control": {
+      "weeklyControl": 2,
+      "weeklyScheduleList": [
+        {
+          "day": 7,
+          "schdList": [
+            {
+              "mm": 30,
+              "hh": 7,
+              "flag": 1,
+              "num": 1
+            },
+            {
+              "mm": 45,
+              "hh": 22,
+              "flag": 2,
+              "num": 2
+            }
+          ],
+          "schdCnt": 2
+        },
+        {
+          "day": 6,
+          "schdList": [
+            {
+              "flag": 1,
+              "hh": 5,
+              "num": 1,
+              "mm": 15
+            },
+            {
+              "flag": 2,
+              "hh": 6,
+              "num": 2,
+              "mm": 45
+            },
+            {
+              "flag": 1,
+              "hh": 12,
+              "num": 3,
+              "mm": 15
+            },
+            {
+              "flag": 2,
+              "hh": 14,
+              "num": 4,
+              "mm": 0
+            },
+            {
+              "flag": 1,
+              "hh": 17,
+              "num": 5,
+              "mm": 45
+            },
+            {
+              "flag": 2,
+              "mm": 35,
+              "num": 6,
+              "hh": 22
+            }
+          ],
+          "schdCnt": 6
+        },
+        {
+          "schdCnt": 6,
+          "schdList": [
+            {
+              "hh": 6,
+              "num": 1,
+              "flag": 1,
+              "mm": 15
+            },
+            {
+              "hh": 8,
+              "num": 2,
+              "flag": 2,
+              "mm": 0
+            },
+            {
+              "hh": 11,
+              "num": 3,
+              "flag": 1,
+              "mm": 15
+            },
+            {
+              "hh": 12,
+              "num": 4,
+              "flag": 2,
+              "mm": 45
+            },
+            {
+              "flag": 1,
+              "hh": 18,
+              "num": 5,
+              "mm": 0
+            },
+            {
+              "flag": 2,
+              "hh": 22,
+              "num": 6,
+              "mm": 15
+            }
+          ],
+          "day": 5
+        },
+        {
+          "schdCnt": 6,
+          "schdList": [
+            {
+              "flag": 1,
+              "num": 1,
+              "hh": 5,
+              "mm": 30
+            },
+            {
+              "flag": 2,
+              "num": 2,
+              "hh": 7,
+              "mm": 0
+            },
+            {
+              "flag": 1,
+              "num": 3,
+              "hh": 12,
+              "mm": 0
+            },
+            {
+              "flag": 2,
+              "num": 4,
+              "hh": 13,
+              "mm": 30
+            },
+            {
+              "flag": 1,
+              "num": 5,
+              "hh": 16,
+              "mm": 45
+            },
+            {
+              "flag": 2,
+              "num": 6,
+              "hh": 21,
+              "mm": 15
+            }
+          ],
+          "day": 4
+        },
+        {
+          "schdCnt": 6,
+          "schdList": [
+            {
+              "hh": 6,
+              "flag": 1,
+              "mm": 0,
+              "num": 1
+            },
+            {
+              "hh": 7,
+              "flag": 2,
+              "mm": 30,
+              "num": 2
+            },
+            {
+              "hh": 11,
+              "flag": 1,
+              "mm": 45,
+              "num": 3
+            },
+            {
+              "hh": 13,
+              "flag": 2,
+              "mm": 15,
+              "num": 4
+            },
+            {
+              "hh": 17,
+              "flag": 1,
+              "mm": 35,
+              "num": 5
+            },
+            {
+              "hh": 22,
+              "flag": 2,
+              "mm": 0,
+              "num": 6
+            }
+          ],
+          "day": 3
+        },
+        {
+          "schdCnt": 6,
+          "schdList": [
+            {
+              "flag": 1,
+              "num": 1,
+              "hh": 5,
+              "mm": 45
+            },
+            {
+              "flag": 2,
+              "num": 2,
+              "hh": 7,
+              "mm": 15
+            },
+            {
+              "flag": 1,
+              "num": 3,
+              "hh": 11,
+              "mm": 35
+            },
+            {
+              "flag": 2,
+              "num": 4,
+              "hh": 13,
+              "mm": 5
+            },
+            {
+              "flag": 1,
+              "num": 5,
+              "hh": 17,
+              "mm": 15
+            },
+            {
+              "num": 6,
+              "flag": 2,
+              "hh": 21,
+              "mm": 45
+            }
+          ],
+          "day": 2
+        },
+        {
+          "day": 1,
+          "schdList": [
+            {
+              "flag": 1,
+              "mm": 0,
+              "hh": 7,
+              "num": 1
+            },
+            {
+              "flag": 2,
+              "mm": 30,
+              "hh": 21,
+              "num": 2
+            }
+          ],
+          "schdCnt": 2
+        }
+      ],
+      "channelNumber": 1
+    },
+    "command": 33554438,
+    "macAddress": "a1b2c3d4e5f6"
+  },
+  "clientID": "navilink-app-client",
+  "responseTopic": "cmd/2/200000/100000/navilink-app-client/res/weeklyschedule"
+}

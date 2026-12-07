@@ -19,76 +19,246 @@
             "day": 1,
             "schdCnt": 2,
             "schdList": [
-              { "num": 1, "hh": 6, "mm": 0, "flag": 1 },
-              { "num": 2, "hh": 23, "mm": 0, "flag": 2 }
+              {
+                "num": 1,
+                "hh": 7,
+                "mm": 0,
+                "flag": 1
+              },
+              {
+                "num": 2,
+                "hh": 21,
+                "mm": 30,
+                "flag": 2
+              }
             ]
           },
           {
             "day": 2,
             "schdCnt": 6,
             "schdList": [
-              { "num": 1, "hh": 6, "mm": 30, "flag": 1 },
-              { "num": 2, "hh": 8, "mm": 30, "flag": 2 },
-              { "num": 3, "hh": 12, "mm": 0, "flag": 1 },
-              { "num": 4, "hh": 13, "mm": 30, "flag": 2 },
-              { "num": 5, "hh": 18, "mm": 0, "flag": 1 },
-              { "num": 6, "hh": 22, "mm": 0, "flag": 2 }
+              {
+                "num": 1,
+                "hh": 5,
+                "mm": 45,
+                "flag": 1
+              },
+              {
+                "num": 2,
+                "hh": 7,
+                "mm": 15,
+                "flag": 2
+              },
+              {
+                "num": 3,
+                "hh": 11,
+                "mm": 35,
+                "flag": 1
+              },
+              {
+                "num": 4,
+                "hh": 13,
+                "mm": 5,
+                "flag": 2
+              },
+              {
+                "num": 5,
+                "hh": 17,
+                "mm": 15,
+                "flag": 1
+              },
+              {
+                "num": 6,
+                "hh": 21,
+                "mm": 45,
+                "flag": 2
+              }
             ]
           },
           {
             "day": 3,
             "schdCnt": 6,
             "schdList": [
-              { "num": 1, "hh": 6, "mm": 30, "flag": 1 },
-              { "num": 2, "hh": 8, "mm": 30, "flag": 2 },
-              { "num": 3, "hh": 12, "mm": 0, "flag": 1 },
-              { "num": 4, "hh": 13, "mm": 30, "flag": 2 },
-              { "num": 5, "hh": 18, "mm": 0, "flag": 1 },
-              { "num": 6, "hh": 22, "mm": 0, "flag": 2 }
+              {
+                "num": 1,
+                "hh": 6,
+                "mm": 0,
+                "flag": 1
+              },
+              {
+                "num": 2,
+                "hh": 7,
+                "mm": 30,
+                "flag": 2
+              },
+              {
+                "num": 3,
+                "hh": 11,
+                "mm": 45,
+                "flag": 1
+              },
+              {
+                "num": 4,
+                "hh": 13,
+                "mm": 15,
+                "flag": 2
+              },
+              {
+                "num": 5,
+                "hh": 17,
+                "mm": 35,
+                "flag": 1
+              },
+              {
+                "num": 6,
+                "hh": 22,
+                "mm": 0,
+                "flag": 2
+              }
             ]
           },
           {
             "day": 4,
             "schdCnt": 6,
             "schdList": [
-              { "num": 1, "hh": 6, "mm": 30, "flag": 1 },
-              { "num": 2, "hh": 8, "mm": 30, "flag": 2 },
-              { "num": 3, "hh": 12, "mm": 0, "flag": 1 },
-              { "num": 4, "hh": 13, "mm": 30, "flag": 2 },
-              { "num": 5, "hh": 18, "mm": 0, "flag": 1 },
-              { "num": 6, "hh": 22, "mm": 0, "flag": 2 }
+              {
+                "num": 1,
+                "hh": 5,
+                "mm": 30,
+                "flag": 1
+              },
+              {
+                "num": 2,
+                "hh": 7,
+                "mm": 0,
+                "flag": 2
+              },
+              {
+                "num": 3,
+                "hh": 12,
+                "mm": 0,
+                "flag": 1
+              },
+              {
+                "num": 4,
+                "hh": 13,
+                "mm": 30,
+                "flag": 2
+              },
+              {
+                "num": 5,
+                "hh": 16,
+                "mm": 45,
+                "flag": 1
+              },
+              {
+                "num": 6,
+                "hh": 21,
+                "mm": 15,
+                "flag": 2
+              }
             ]
           },
           {
             "day": 5,
             "schdCnt": 6,
             "schdList": [
-              { "num": 1, "hh": 6, "mm": 30, "flag": 1 },
-              { "num": 2, "hh": 8, "mm": 30, "flag": 2 },
-              { "num": 3, "hh": 12, "mm": 0, "flag": 1 },
-              { "num": 4, "hh": 13, "mm": 30, "flag": 2 },
-              { "num": 5, "hh": 18, "mm": 0, "flag": 1 },
-              { "num": 6, "hh": 22, "mm": 0, "flag": 2 }
+              {
+                "num": 1,
+                "hh": 6,
+                "mm": 15,
+                "flag": 1
+              },
+              {
+                "num": 2,
+                "hh": 8,
+                "mm": 0,
+                "flag": 2
+              },
+              {
+                "num": 3,
+                "hh": 11,
+                "mm": 15,
+                "flag": 1
+              },
+              {
+                "num": 4,
+                "hh": 12,
+                "mm": 45,
+                "flag": 2
+              },
+              {
+                "num": 5,
+                "hh": 18,
+                "mm": 0,
+                "flag": 1
+              },
+              {
+                "num": 6,
+                "hh": 22,
+                "mm": 15,
+                "flag": 2
+              }
             ]
           },
           {
             "day": 6,
             "schdCnt": 6,
             "schdList": [
-              { "num": 1, "hh": 6, "mm": 30, "flag": 1 },
-              { "num": 2, "hh": 8, "mm": 30, "flag": 2 },
-              { "num": 3, "hh": 12, "mm": 0, "flag": 1 },
-              { "num": 4, "hh": 13, "mm": 30, "flag": 2 },
-              { "num": 5, "hh": 18, "mm": 0, "flag": 1 },
-              { "num": 6, "hh": 22, "mm": 0, "flag": 2 }
+              {
+                "num": 1,
+                "hh": 5,
+                "mm": 15,
+                "flag": 1
+              },
+              {
+                "num": 2,
+                "hh": 6,
+                "mm": 45,
+                "flag": 2
+              },
+              {
+                "num": 3,
+                "hh": 12,
+                "mm": 15,
+                "flag": 1
+              },
+              {
+                "num": 4,
+                "hh": 14,
+                "mm": 0,
+                "flag": 2
+              },
+              {
+                "num": 5,
+                "hh": 17,
+                "mm": 45,
+                "flag": 1
+              },
+              {
+                "num": 6,
+                "hh": 22,
+                "mm": 35,
+                "flag": 2
+              }
             ]
           },
           {
             "day": 7,
             "schdCnt": 2,
             "schdList": [
-              { "num": 1, "hh": 6, "mm": 0, "flag": 1 },
-              { "num": 2, "hh": 23, "mm": 0, "flag": 2 }
+              {
+                "num": 1,
+                "hh": 7,
+                "mm": 30,
+                "flag": 1
+              },
+              {
+                "num": 2,
+                "hh": 22,
+                "mm": 45,
+                "flag": 2
+              }
             ]
           }
         ]
