@@ -340,7 +340,8 @@ function describeChannel(input) {
             // `recirculationUse` is a pump on a timer; both are driven by the same
             // command, and an installation can have one without the other.
             recirculation: (0, channel_1.isFlagOn)(channel.raw.onDemandUse) || (0, channel_1.isFlagOn)(channel.raw.recirculationUse),
-            recirculationSchedule: (0, channel_1.hasRecirculationPumpMode)(channel.raw),
+            // A tested family with a pump the heater runs itself; see canWriteSchedule.
+            recirculationSchedule: (0, channel_1.canWriteSchedule)(channel.raw),
             // The family alone: the same rule that decides whether flow and return
             // are read at all, so the page withholds these tiles only where they
             // can never show anything.

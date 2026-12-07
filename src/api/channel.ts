@@ -9,7 +9,10 @@
  * Two frame types carry everything the plugin knows. `channelinfo` is the
  * appliance's description of itself: what family it is, which scale it
  * speaks, what the installer set the setpoint limits to, whether a
- * recirculation pump is fitted. It changes only at commissioning.
+ * how recirculation is set up. It is settled at commissioning, but not
+ * fixed: an installer or owner can change the recirculation setting at the
+ * heater later, and `onDemandUse` changes with it. So a decision that
+ * replaces something on the appliance asks for it fresh first.
  * `channelstatus` is what it is doing now, and arrives continuously.
  *
  * They must be combined, not read separately: a setpoint from `channelstatus`
@@ -78,6 +81,9 @@ const SPACE_HEAT_FAMILIES: ReadonlySet<ApplianceFamily> = new Set<ApplianceFamil
  */
 const FLAG_ON = 1
 
+/** The value meaning "off" or "not fitted" in the same fields. */
+const FLAG_OFF = 2
+
 /** True for a flag field the appliance set to its "on" value. */
 export function isFlagOn(value: unknown): boolean {
   return value === FLAG_ON
@@ -85,7 +91,7 @@ export function isFlagOn(value: unknown): boolean {
 
 /** True for a flag the appliance set to on or off, rather than `0` (unknown) or absent. */
 export function isKnownFlag(value: unknown): boolean {
-  return value === FLAG_ON || value === 2
+  return value === FLAG_ON || value === FLAG_OFF
 }
 
 /**
@@ -100,9 +106,31 @@ export function isKnownFlag(value: unknown): boolean {
  */
 export const ON_DEMAND_USE_PUMP = 3
 
+/**
+ * The only family the schedule write has been tested on.
+ *
+ * `0x02000006` replaces a whole week. What it does on a combi, or on any
+ * family nobody has sent it to, is unknown, so it is never sent there. Widen
+ * this only with a capture from that family.
+ */
+export const SCHEDULE_FAMILIES: ReadonlySet<ApplianceFamily> = new Set<ApplianceFamily>(['NPE2'])
+
 /** True when the appliance's recirculation is a self-running pump (internal or external). */
 export function hasRecirculationPumpMode(description: Readonly<Record<string, unknown>>): boolean {
   return description.onDemandUse === ON_DEMAND_USE_PUMP
+}
+
+/** True for a family the schedule switch may be offered on at all. */
+export function isScheduleFamily(description: Readonly<Record<string, unknown>>): boolean {
+  return SCHEDULE_FAMILIES.has(familyOf(description))
+}
+
+/**
+ * True when the schedule switch can write to this channel: a tested family,
+ * with recirculation set to a pump the heater runs itself.
+ */
+export function canWriteSchedule(description: Readonly<Record<string, unknown>>): boolean {
+  return isScheduleFamily(description) && hasRecirculationPumpMode(description)
 }
 
 /**
@@ -387,7 +415,7 @@ export function decodeChannel(input: {
     // schedule applies at all comes from `onDemandUse`.
     recirculationScheduleOn: isFlagOn(state.weeklyControl),
     recirculationScheduleKnown: isKnownFlag(state.weeklyControl),
-    recirculationScheduleSupported: hasRecirculationPumpMode(description),
+    recirculationScheduleSupported: canWriteSchedule(description),
     readings: readUnitReadings(unit, faulted),
     observedAt: now,
   }

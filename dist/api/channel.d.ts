@@ -9,7 +9,10 @@
  * Two frame types carry everything the plugin knows. `channelinfo` is the
  * appliance's description of itself: what family it is, which scale it
  * speaks, what the installer set the setpoint limits to, whether a
- * recirculation pump is fitted. It changes only at commissioning.
+ * how recirculation is set up. It is settled at commissioning, but not
+ * fixed: an installer or owner can change the recirculation setting at the
+ * heater later, and `onDemandUse` changes with it. So a decision that
+ * replaces something on the appliance asks for it fresh first.
  * `channelstatus` is what it is doing now, and arrives continuously.
  *
  * They must be combined, not read separately: a setpoint from `channelstatus`
@@ -39,8 +42,23 @@ export declare function isKnownFlag(value: unknown): boolean;
  * the cloud sends, so the switch cannot be narrowed further than this.
  */
 export declare const ON_DEMAND_USE_PUMP = 3;
+/**
+ * The only family the schedule write has been tested on.
+ *
+ * `0x02000006` replaces a whole week. What it does on a combi, or on any
+ * family nobody has sent it to, is unknown, so it is never sent there. Widen
+ * this only with a capture from that family.
+ */
+export declare const SCHEDULE_FAMILIES: ReadonlySet<ApplianceFamily>;
 /** True when the appliance's recirculation is a self-running pump (internal or external). */
 export declare function hasRecirculationPumpMode(description: Readonly<Record<string, unknown>>): boolean;
+/** True for a family the schedule switch may be offered on at all. */
+export declare function isScheduleFamily(description: Readonly<Record<string, unknown>>): boolean;
+/**
+ * True when the schedule switch can write to this channel: a tested family,
+ * with recirculation set to a pump the heater runs itself.
+ */
+export declare function canWriteSchedule(description: Readonly<Record<string, unknown>>): boolean;
 /** The four probes in the water: hot water out and in, heating flow and return. */
 export declare const WATER_PROBES: readonly ["dhwOutlet", "dhwInlet", "heatSupply", "heatReturn"];
 /** @see WATER_PROBES */

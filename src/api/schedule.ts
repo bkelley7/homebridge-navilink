@@ -30,7 +30,14 @@
  * Both are accepted on the way in, and the write's spelling and order are what
  * {@link parseWeeklySchedule} returns, so a frame this plugin sends matches the
  * app's.
+ *
+ * A key this file does not know is a reason to refuse, not to drop it. A
+ * firmware that adds a field to a slot would otherwise lose it on the way
+ * back, which is the schedule rewritten. Problems name the day, the slot and
+ * the key, never a time: they reach the log, and logs get pasted into issues.
  */
+
+import { asRecord, readInteger } from '../utils/records'
 
 /** One switching point in a day: at `hh:mm`, the pump turns on or off. */
 export interface ScheduleSlot {
@@ -67,6 +74,36 @@ export type ParsedSchedule =
 
 const DAYS_IN_WEEK = 7
 
+/** The keys each level may carry, as recorded on an NPE-240A2 and as the app writes them. */
+const KNOWN_KEYS = {
+  /** `response.weeklySchedule` in a read answer. */
+  wrapper: new Set(['channelNumber', 'channel']),
+  /** The channel: the read answer's, or the write's `request.control`. */
+  channel: new Set(['channelNumber', 'weeklyControl', 'totalDayCount', 'weeklySchdList', 'weeklyScheduleList']),
+  day: new Set(['day', 'schdCnt', 'schdList']),
+  slot: new Set(['num', 'hh', 'mm', 'flag']),
+}
+
+/** Each key of a record that is not in `known`. */
+function unknownKeys(record: Readonly<Record<string, unknown>>, known: ReadonlySet<string>): string[] {
+  return Object.keys(record).filter((key) => !known.has(key))
+}
+
+/** A problem line for each key not in `known`. Names the key only, never its value. */
+function reportUnknown(
+  problems: string[],
+  where: string,
+  record: Readonly<Record<string, unknown>> | undefined,
+  known: ReadonlySet<string>,
+): void {
+  if (record === undefined) {
+    return
+  }
+  for (const key of unknownKeys(record, known)) {
+    problems.push(`${where}: unknown key ${JSON.stringify(key)}`)
+  }
+}
+
 /**
  * Read a weekly schedule out of a read answer or a write frame.
  *
@@ -86,6 +123,8 @@ export function parseWeeklySchedule(frame: unknown): ParsedSchedule {
   }
 
   const problems: string[] = []
+  reportUnknown(problems, 'schedule', wrapper, KNOWN_KEYS.wrapper)
+  reportUnknown(problems, 'channel', channel, KNOWN_KEYS.channel)
   const totalDayCount = channel?.totalDayCount
   if (totalDayCount !== undefined && totalDayCount !== raw.length) {
     problems.push(`totalDayCount ${String(totalDayCount)} but ${raw.length} days listed`)
@@ -112,6 +151,7 @@ export function parseWeeklySchedule(frame: unknown): ParsedSchedule {
       return
     }
     seen.add(dayNumber)
+    reportUnknown(problems, `day ${dayNumber}`, day, KNOWN_KEYS.day)
     if (!Array.isArray(day.schdList)) {
       problems.push(`day ${dayNumber}: no slot list`)
       return
@@ -123,20 +163,36 @@ export function parseWeeklySchedule(frame: unknown): ParsedSchedule {
     }
     const slots: ScheduleSlot[] = []
     day.schdList.forEach((candidate, slotIndex) => {
+      const where = `day ${dayNumber} slot ${slotIndex}`
       const slot = asRecord(candidate)
-      if (
-        slot === undefined
-        || !isIntegerIn(slot.num, 1, 99)
-        || !isIntegerIn(slot.hh, 0, 23)
-        || !isIntegerIn(slot.mm, 0, 59)
-        || !isIntegerIn(slot.flag, 1, 2)
-      ) {
-        problems.push(`day ${dayNumber} slot ${slotIndex}: unexpected ${JSON.stringify(candidate)}`)
+      if (slot === undefined) {
+        problems.push(`${where}: not an object`)
+        return
+      }
+      const before = problems.length
+      reportUnknown(problems, where, slot, KNOWN_KEYS.slot)
+      const ranges: [keyof ScheduleSlot, number, number][] = [
+        ['num', 1, 99],
+        ['hh', 0, 23],
+        ['mm', 0, 59],
+        ['flag', 1, 2],
+      ]
+      for (const [key, min, max] of ranges) {
+        if (!isIntegerIn(slot[key], min, max)) {
+          problems.push(`${where}: ${key} missing or out of range`)
+        }
+      }
+      if (problems.length > before) {
         return
       }
       // Copied field by field, so nothing the appliance added rides along
       // into a frame we send, and the shape is exactly the app's.
-      slots.push({ num: slot.num, hh: slot.hh, mm: slot.mm, flag: slot.flag })
+      slots.push({
+        num: slot.num as number,
+        hh: slot.hh as number,
+        mm: slot.mm as number,
+        flag: slot.flag as number,
+      })
     })
     days.push({ day: dayNumber, schdCnt: day.schdList.length, schdList: slots })
   })
@@ -160,12 +216,3 @@ function isIntegerIn(value: unknown, min: number, max: number): value is number 
   return typeof value === 'number' && Number.isInteger(value) && value >= min && value <= max
 }
 
-function readInteger(value: unknown): number | undefined {
-  return typeof value === 'number' && Number.isInteger(value) ? value : undefined
-}
-
-function asRecord(value: unknown): Record<string, unknown> | undefined {
-  return typeof value === 'object' && value !== null && !Array.isArray(value)
-    ? value as Record<string, unknown>
-    : undefined
-}

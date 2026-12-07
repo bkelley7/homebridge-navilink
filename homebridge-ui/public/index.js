@@ -55,13 +55,16 @@
     { key: 'heating', label: 'Heating thermostat', requires: 'heating' },
     { key: 'power', label: 'Power switch' },
     { key: 'recirculation', label: 'HotButton recirculation switch', requires: 'recirculation' },
-    // Offered where recirculation is a self-running pump (`onDemandUse: 3`),
-    // internal or external. Not for None or HotButton. The heater's Always,
-    // Intelligent and Weekly settings cannot be told apart from the cloud.
+    // Shown only for the family the schedule write has been tested on, and
+    // enabled where recirculation is a pump the heater runs itself
+    // (`onDemandUse: 3`), internal or external: not None or HotButton. The
+    // heater's Always, Intelligent and Weekly settings cannot be told apart
+    // from the cloud.
     {
       key: 'recirculationSchedule',
-      label: 'Recirculation schedule switch (on: follow schedule, off: always). For a heater set for scheduled recirculation',
+      label: 'Recirculation schedule switch: on follows the weekly schedule, off recirculates always',
       requires: 'recirculationSchedule',
+      families: ['NPE2'],
     },
     { key: 'fault', label: 'Fault sensor' },
     { key: 'dhwSensors', label: 'Hot water temperature sensors (in, out)' },
@@ -502,6 +505,10 @@
 
     const options = el('div', { class: 'nl-options' })
     for (const accessory of ACCESSORIES) {
+      if (accessory.families && device.known && !accessory.families.includes(device.family)) {
+        // Not greyed out but absent: no setting on this appliance would make it work.
+        continue
+      }
       const available = !accessory.requires || device.capabilities[accessory.requires] === true
       const label = available
         ? accessory.label

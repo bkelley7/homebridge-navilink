@@ -46,6 +46,8 @@ export declare class RecirculationScheduleAccessory extends BaseAccessory {
     private readonly service;
     /** The last reason already logged for being unusable, so each is said once. */
     private warnedReason;
+    /** Presses made so far; the newest is the only one that settles the tile. */
+    private presses;
     /** A press the appliance has not confirmed yet. */
     private readonly hold;
     constructor(init: AccessoryInit);

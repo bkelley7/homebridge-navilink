@@ -54,6 +54,9 @@ export class RecirculationScheduleAccessory extends BaseAccessory {
   /** The last reason already logged for being unusable, so each is said once. */
   private warnedReason: string | undefined
 
+  /** Presses made so far; the newest is the only one that settles the tile. */
+  private presses = 0
+
   /** A press the appliance has not confirmed yet. */
   private readonly hold = new PressHold(() => this.restore())
 
@@ -106,16 +109,26 @@ export class RecirculationScheduleAccessory extends BaseAccessory {
     // Held from before the command leaves, because the stale frame can
     // arrive while the read and the write are still in flight.
     this.hold.start(wantOn)
+    // Presses queue in the session and the last one wins. Only the newest
+    // press may settle the tile: an earlier one finishing, or failing, while
+    // a later one waits must not end the later one's hold or restore over it.
+    this.presses += 1
+    const press = this.presses
+    const isLatest = (): boolean => press === this.presses
     await this.completeWithinBudget('recirculation schedule', async () => {
       try {
         await this.host.control(this.deviceId).setRecirculationSchedule(wantOn)
-        this.host.noteOptimisticWrite(this.deviceId, { recirculationScheduleOn: wantOn })
-        this.logAction(wantOn ? 'RECIRCULATE ON SCHEDULE' : 'RECIRCULATE ALWAYS')
+        if (isLatest()) {
+          this.host.noteOptimisticWrite(this.deviceId, { recirculationScheduleOn: wantOn })
+          this.logAction(wantOn ? 'RECIRCULATE ON SCHEDULE' : 'RECIRCULATE ALWAYS')
+        }
       } catch (error) {
-        this.hold.end()
         const detail = error instanceof ControlRejectedError ? error.message : describeError(error)
         this.warnWriteFailure(`schedule change failed: ${detail}`)
-        this.restore()
+        if (isLatest()) {
+          this.hold.end()
+          this.restore()
+        }
       }
     })
   }
@@ -169,7 +182,7 @@ export class RecirculationScheduleAccessory extends BaseAccessory {
 /** Why the switch cannot be used with this observation, or undefined if it can. */
 function unusableReason(observation: ChannelObservation): string | undefined {
   if (!observation.recirculationScheduleSupported) {
-    return 'recirculation is not in a scheduled pump mode (set to None or HotButton on the heater)'
+    return 'not available: needs an NPE2 heater with recirculation set to Always, Intelligent or Weekly'
   }
   if (!observation.recirculationScheduleKnown) {
     return 'no recirculation schedule reported'

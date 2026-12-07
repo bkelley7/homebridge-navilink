@@ -30,6 +30,11 @@
  * Both are accepted on the way in, and the write's spelling and order are what
  * {@link parseWeeklySchedule} returns, so a frame this plugin sends matches the
  * app's.
+ *
+ * A key this file does not know is a reason to refuse, not to drop it. A
+ * firmware that adds a field to a slot would otherwise lose it on the way
+ * back, which is the schedule rewritten. Problems name the day, the slot and
+ * the key, never a time: they reach the log, and logs get pasted into issues.
  */
 /** One switching point in a day: at `hh:mm`, the pump turns on or off. */
 export interface ScheduleSlot {

@@ -49,6 +49,8 @@ class RecirculationScheduleAccessory extends base_accessory_1.BaseAccessory {
     service;
     /** The last reason already logged for being unusable, so each is said once. */
     warnedReason;
+    /** Presses made so far; the newest is the only one that settles the tile. */
+    presses = 0;
     /** A press the appliance has not confirmed yet. */
     hold = new press_hold_1.PressHold(() => this.restore());
     constructor(init) {
@@ -96,17 +98,27 @@ class RecirculationScheduleAccessory extends base_accessory_1.BaseAccessory {
         // Held from before the command leaves, because the stale frame can
         // arrive while the read and the write are still in flight.
         this.hold.start(wantOn);
+        // Presses queue in the session and the last one wins. Only the newest
+        // press may settle the tile: an earlier one finishing, or failing, while
+        // a later one waits must not end the later one's hold or restore over it.
+        this.presses += 1;
+        const press = this.presses;
+        const isLatest = () => press === this.presses;
         await this.completeWithinBudget('recirculation schedule', async () => {
             try {
                 await this.host.control(this.deviceId).setRecirculationSchedule(wantOn);
-                this.host.noteOptimisticWrite(this.deviceId, { recirculationScheduleOn: wantOn });
-                this.logAction(wantOn ? 'RECIRCULATE ON SCHEDULE' : 'RECIRCULATE ALWAYS');
+                if (isLatest()) {
+                    this.host.noteOptimisticWrite(this.deviceId, { recirculationScheduleOn: wantOn });
+                    this.logAction(wantOn ? 'RECIRCULATE ON SCHEDULE' : 'RECIRCULATE ALWAYS');
+                }
             }
             catch (error) {
-                this.hold.end();
                 const detail = error instanceof utils_1.ControlRejectedError ? error.message : (0, utils_1.describeError)(error);
                 this.warnWriteFailure(`schedule change failed: ${detail}`);
-                this.restore();
+                if (isLatest()) {
+                    this.hold.end();
+                    this.restore();
+                }
             }
         });
     }
@@ -150,7 +162,7 @@ exports.RecirculationScheduleAccessory = RecirculationScheduleAccessory;
 /** Why the switch cannot be used with this observation, or undefined if it can. */
 function unusableReason(observation) {
     if (!observation.recirculationScheduleSupported) {
-        return 'recirculation is not in a scheduled pump mode (set to None or HotButton on the heater)';
+        return 'not available: needs an NPE2 heater with recirculation set to Always, Intelligent or Weekly';
     }
     if (!observation.recirculationScheduleKnown) {
         return 'no recirculation schedule reported';

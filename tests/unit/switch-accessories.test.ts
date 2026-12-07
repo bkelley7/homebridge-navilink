@@ -411,6 +411,44 @@ describe('the recirculation schedule switch', () => {
     expect(built.log.calls).toContain('info Boiler Recirculation Schedule: RECIRCULATE ALWAYS')
   })
 
+  it('lets only the newest press settle the tile, when an earlier one finishes after it', async () => {
+    // The session queues presses and the last one wins; the accessory must
+    // not let an earlier press, finishing late, undo the later one's tile.
+    const { built, accessory } = build({ observation: observation({ recirculationScheduleOn: true }) })
+    built.loopback(accessory)
+    const release = built.holdNextControl()
+    const first = on(built).write(false)
+    await settle()
+    await on(built).write(true)
+    await settle()
+    release()
+    await first
+    await settle()
+
+    expect(built.control.recirculationSchedule).toEqual([false, true])
+    expect(built.optimistic).toEqual([{ recirculationScheduleOn: true }])
+    expect(on(built).read()).toBe(true)
+    expect(built.log.calls).not.toContain('info Boiler Recirculation Schedule: RECIRCULATE ALWAYS')
+  })
+
+  it('does not end the newest press when an earlier one fails after it', async () => {
+    const { built, accessory } = build({ observation: observation({ recirculationScheduleOn: false }) })
+    const release = built.holdNextControl()
+    const first = on(built).write(true)
+    await settle()
+    await on(built).write(false)
+    await settle()
+    release(new Error('the appliance is not connected'))
+    await first
+    await settle()
+    expect(built.log.calls.some((line) => line.includes('schedule change failed'))).toBe(true)
+
+    // The newest press still holds: a frame still showing the first press is
+    // not taken as the answer to the second.
+    accessory.applyObservation(observation({ recirculationScheduleOn: true }), 'push')
+    expect(on(built).read()).toBe(false)
+  })
+
   it('switches back to the schedule', async () => {
     const { built } = build({ observation: observation({ recirculationScheduleOn: false }) })
     await on(built).write(true)
@@ -449,7 +487,7 @@ describe('the recirculation schedule switch', () => {
     accessory.applyObservation(unsupported, 'push')
     await expect(on(built).write(false)).rejects.toBeInstanceOf(FakeHapStatusError)
     expect(built.control.recirculationSchedule).toEqual([])
-    const warned = built.log.calls.filter((line) => line.includes('not in a scheduled pump mode'))
+    const warned = built.log.calls.filter((line) => line.includes('needs an NPE2 heater with recirculation set to Always'))
     expect(warned).toHaveLength(1)
   })
 
@@ -459,7 +497,7 @@ describe('the recirculation schedule switch', () => {
     accessory.applyObservation(observation({ recirculationScheduleOn: false }), 'push')
     expect(built.service('Switch').lastValue(characteristics.On)).toBe(false)
     accessory.applyObservation(observation({ recirculationScheduleSupported: false }), 'push')
-    const warned = built.log.calls.filter((line) => line.includes('not in a scheduled pump mode'))
+    const warned = built.log.calls.filter((line) => line.includes('needs an NPE2 heater with recirculation set to Always'))
     expect(warned).toHaveLength(2)
   })
 

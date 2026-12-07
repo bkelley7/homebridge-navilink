@@ -505,6 +505,8 @@ describe('signing in', () => {
     const signIn = async (recirculationSchedule: boolean): Promise<Page> => {
       const request = jest.fn().mockResolvedValue({
         devices: [discovered({
+          family: 'NPE2',
+          model: 'NPE2',
           capabilities: {
             dhw: true,
             heating: false,
@@ -532,6 +534,18 @@ describe('signing in', () => {
     const offered = pump.labels().find((text) => text.startsWith('Recirculation schedule switch'))
     expect(offered).not.toMatch(/None or HotButton/)
     expect(pump.option(offered ?? '').disabled).toBe(false)
+  })
+
+  it('does not show the recirculation schedule switch at all outside the NPE2 family', async () => {
+    const request = jest.fn().mockResolvedValue({ devices: [discovered()] })
+    const page = await load({ request })
+    page.byId('email').value = 'someone@example.com'
+    page.byId('password').value = 'hunter2'
+    page.byId('discover').fire('click')
+    await page.settle()
+    expect(page.labels().some((text) => text.startsWith('Recirculation schedule switch'))).toBe(false)
+    // The other recirculation switch is still there, greyed with its reason.
+    expect(page.labels().some((text) => text.startsWith('HotButton recirculation switch'))).toBe(true)
   })
 
   it('turns off a choice the appliance turns out not to support', async () => {

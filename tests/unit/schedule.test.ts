@@ -61,14 +61,26 @@ describe('parseWeeklySchedule, on a recorded answer', () => {
     expect(parsed.schedule.channelNumber).toBe(1)
   })
 
-  it('drops fields it does not know, so nothing unexpected rides into a write', () => {
+  it('refuses a slot with a key it does not know, rather than drop it on the way back', () => {
     const frame = edited((copy) => {
       Object.assign(list(copy)[0]!.schdList[0]!, { surprise: 9 })
     })
-    const parsed = parseWeeklySchedule(frame)
-    if (!parsed.ok) {throw new Error(parsed.problems.join('; '))}
-    const day1 = parsed.schedule.days.find((day) => day.day === 1)!
-    expect(Object.keys(day1.schdList[0]!).sort()).toEqual(['flag', 'hh', 'mm', 'num'])
+    expect(parseWeeklySchedule(frame).ok).toBe(false)
+    expect(problemsOf(frame)).toEqual(['day 1 slot 0: unknown key "surprise"'])
+  })
+
+  it('refuses a day with a key it does not know', () => {
+    const frame = edited((copy) => {
+      Object.assign(list(copy)[1]!, { holiday: 1 })
+    })
+    expect(problemsOf(frame)).toEqual(['day 2: unknown key "holiday"'])
+  })
+
+  it('refuses a channel with a key it does not know', () => {
+    const frame = edited((copy) => {
+      Object.assign((copy as { response: { weeklySchedule: { channel: object } } }).response.weeklySchedule.channel, { vacation: 1 })
+    })
+    expect(problemsOf(frame)).toEqual(['channel: unknown key "vacation"'])
   })
 })
 
@@ -142,7 +154,7 @@ describe('parseWeeklySchedule refuses rather than repairs', () => {
       Object.assign(list(copy)[0]!.schdList[0]!, change)
     })
     expect(problemsOf(frame)).toHaveLength(1)
-    expect(problemsOf(frame)[0]).toMatch(/^day 1 slot 0: unexpected/)
+    expect(problemsOf(frame)[0]).toMatch(/^day 1 slot 0: (num|hh|mm|flag) missing or out of range$/)
   })
 
   it('reports every problem at once, so one log line says everything', () => {

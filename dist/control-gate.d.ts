@@ -52,7 +52,7 @@ export declare class ControlGate {
      * can arrive while a command is queued. Also rejects once {@link close} has
      * been called, including for a command that was already waiting.
      */
-    acquire(mac: string): Promise<void>;
+    acquire(mac: string, holdMs?: number): Promise<void>;
     /**
      * Throw if a command to this gateway would be refused now, without taking
      * a slot.
@@ -62,6 +62,11 @@ export declare class ControlGate {
      * closed gateway should not be read from either.
      */
     check(mac: string): void;
+    /**
+     * Space the next command from now, for a command that left later than its
+     * slot: one that read before it wrote and ran past its `holdMs`.
+     */
+    touch(mac: string): void;
     /** Record a lockout the cloud reported for this gateway. */
     lock(mac: string): void;
     /**
