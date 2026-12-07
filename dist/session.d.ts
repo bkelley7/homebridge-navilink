@@ -123,6 +123,13 @@ export declare class NaviLinkSession {
     private liveAnnounced;
     /** True after an unexpected drop, so the next connect is a recovery. */
     private liveWasDown;
+    /**
+     * Set once the broker has refused the command topics, by a failure code or
+     * by dropping the connection. Every later connect, the hourly credential
+     * refresh included, leaves them out, so a refusal is warned about once and
+     * can never stop the session connecting twice.
+     */
+    private commandTopicsRefused;
     /** True when the current wait ended because this plugin closed the socket. */
     private lastCloseWasExpected;
     /**
@@ -243,8 +250,9 @@ export declare class NaviLinkSession {
      *
      * A separate SUBSCRIBE, so a refusal names these topics and nothing else,
      * and not fatal, unlike the status topics. Returns whether it was granted.
-     * A refusal that took the connection down is rethrown: that is not a
-     * refusal the session can carry on from.
+     * A refusal that took the connection down is warned about the same way and
+     * then rethrown, because this connection cannot carry on; the caller makes
+     * sure the next one does not ask again.
      */
     private subscribeOptional;
     private handleConnectionClosed;
@@ -270,6 +278,33 @@ export declare class NaviLinkSession {
      */
     private gatewayForTopic;
     /**
+     * A command some client sent this gateway, seen on its control topic.
+     *
+     * Our own come back too, and are ignored by `clientID`: those already ask
+     * for status themselves. Anyone else's (the NaviLink app, in practice) is the
+     * one sign this plugin gets of a change it did not make, on a gateway that
+     * answers only the client that asked. So it asks for status itself, once,
+     * shortly after the last command in a burst. Nothing in the command is
+     * trusted as state: it says what was asked for, and the status frame says
+     * what the appliance did.
+     */
+    private handleCommand;
+    /** {@link refreshAfterCommand}, from a timer: a failure is logged, never thrown. */
+    private refreshAfterCommandLogged;
+    /**
+     * Drop the pending ask, and its recheck, once the gateway has answered on
+     * its prefix for a channel they cover.
+     *
+     * A gateway that does that (the NCB-240E) sends every client the answer to
+     * the app's command, so asking again would only repeat it. One that answers
+     * only the client that asked (the NPE-240A2) sends nothing here, and the ask
+     * goes ahead. Per change, not remembered: a stray frame costs one refresh,
+     * not the feature.
+     */
+    private cancelForeignRefresh;
+    /** Ask for status on the channels another client's commands touched. */
+    private refreshAfterCommand;
+    /**
      * A refused control command.
      *
      * This arrives on its own topic rather than as an answer to the publish, so
@@ -284,22 +319,6 @@ export declare class NaviLinkSession {
      * gateway is locked out of control for a while afterwards, so the plugin
      * stops sending rather than hammering a channel that is refusing.
      */
-    /**
-     * A command some client sent this gateway, seen on its control topic.
-     *
-     * Our own come back too, and are ignored by `clientID`: those already ask
-     * for status themselves. Anyone else's (the NaviLink app, in practice) is the
-     * one sign this plugin gets of a change it did not make, on a gateway that
-     * answers only the client that asked. So it asks for status itself, once,
-     * shortly after the last command in a burst. Nothing in the command is
-     * trusted as state: it says what was asked for, and the status frame says
-     * what the appliance did.
-     */
-    private handleCommand;
-    /** {@link refreshAfterCommand}, from a timer: a failure is logged, never thrown. */
-    private refreshAfterCommandLogged;
-    /** Ask for status on the channels another client's commands touched. */
-    private refreshAfterCommand;
     private handleControlFailure;
     private handleChannelInfo;
     private handleChannelStatus;

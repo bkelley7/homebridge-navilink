@@ -55,6 +55,7 @@ function buildTopics(identity) {
         start: `${gateway}status/start`,
         statusRequest: `${gateway}status/channelstatus`,
         control: `${gateway}control`,
+        prefixStatus: `${gateway}res/channelstatus`,
         // Both filters. By the MQTT spec `control/#` also matches `control`
         // itself, but on the NaviLink broker it does not: an NPE-240A2's app
         // published power commands to `control` and a `control/#` subscriber never

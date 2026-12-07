@@ -12,7 +12,7 @@
  */
 
 import { Command } from '../../src/api/protocol'
-import { buildTopics } from '../../src/api/topics'
+import { buildTopics, responseTopic } from '../../src/api/topics'
 import { NaviLinkSession, type ControlSpec } from '../../src/session'
 import { CONTROL_LOCKOUT_MS, MAX_UNITS } from '../../src/settings'
 import type { ChannelObservation, RefreshReason, ResolvedDevice, SessionMetrics } from '../../src/types'
@@ -1268,6 +1268,9 @@ describe('a change made by another client', () => {
     expect(built.connection.published).toHaveLength(before)
   })
 
+  const refusalWarnings = (built: Built): string[] => built.log.calls.filter((line) => line.startsWith('warn')
+    && line.includes('changes made in the NaviLink app will appear at the next status poll'))
+
   it('carries on without it when the broker refuses the command topics', async () => {
     const built = await ready({
       onConnection: (connection) => {
@@ -1275,8 +1278,131 @@ describe('a change made by another client', () => {
       },
     })
     expect(built.observed.length).toBeGreaterThan(0)
-    expect(built.log.calls.some((line) => line.startsWith('warn')
-      && line.includes('changes made in the NaviLink app will appear at the next status poll'))).toBe(true)
+    expect(refusalWarnings(built)).toHaveLength(1)
     await built.session.stop()
+  })
+
+  it('does not ask again, or warn again, on the next connect after a refusal', async () => {
+    jest.useFakeTimers({ doNotFake: ['nextTick'] })
+    const connections: FakeConnection[] = []
+    const built = await ready({
+      onConnection: (connection) => {
+        connection.refuseSubscriptions = [`cmd/1/navilink-${MAC}/control/#`]
+        connections.push(connection)
+      },
+    })
+    built.connection.drop()
+    await drain()
+    await jest.advanceTimersByTimeAsync(600_000)
+    expect(connections.length).toBeGreaterThan(1)
+    expect(built.connection.isConnected).toBe(true)
+    expect(built.connection.subscribed).not.toContain(`cmd/1/navilink-${MAC}/control`)
+    expect(refusalWarnings(built)).toHaveLength(1)
+    await stopWithFakeTimers(built)
+  })
+
+  it('still connects when the broker drops the connection over the command topics', async () => {
+    jest.useFakeTimers({ doNotFake: ['nextTick'] })
+    const connections: FakeConnection[] = []
+    const built = await ready({
+      onConnection: (connection) => {
+        connection.dropOnSubscriptions = [`cmd/1/navilink-${MAC}/control`]
+        connections.push(connection)
+      },
+    })
+    // The first signature is dropped over the command topics; the second
+    // leaves them out and is the live connection.
+    expect(connections).toHaveLength(2)
+    expect(built.connection.isConnected).toBe(true)
+    expect(built.connection.subscribed).toContain(topics.prefixStatus)
+    expect(built.connection.subscribed).not.toContain(`cmd/1/navilink-${MAC}/control`)
+    expect(built.observed.length).toBeGreaterThan(0)
+    expect(refusalWarnings(built)).toHaveLength(1)
+
+    // And every reconnect after that leaves them out too.
+    built.connection.drop()
+    await drain()
+    await jest.advanceTimersByTimeAsync(600_000)
+    expect(connections.length).toBeGreaterThan(2)
+    expect(built.connection.isConnected).toBe(true)
+    expect(built.connection.subscribed).not.toContain(`cmd/1/navilink-${MAC}/control`)
+    expect(refusalWarnings(built)).toHaveLength(1)
+    await stopWithFakeTimers(built)
+  })
+
+  it('sends nothing extra where the gateway answers the app on its prefix, as the NCB-240E does', async () => {
+    // The fake connection's frames are the NCB-240E fixtures. On that
+    // gateway the answer to the app's command reaches every client on the
+    // gateway prefix, so asking for status would only repeat it.
+    jest.useFakeTimers({ doNotFake: ['nextTick'] })
+    const built = await ready()
+    const before = built.connection.published.length
+
+    built.connection.deliver(topics.control, appCommand)
+    await jest.advanceTimersByTimeAsync(1_000)
+    built.connection.deliverChannelStatus()
+    await jest.advanceTimersByTimeAsync(30_000)
+    expect(built.connection.published).toHaveLength(before)
+    await stopWithFakeTimers(built)
+  })
+
+  it('drops the recheck once the gateway answers on its prefix', async () => {
+    jest.useFakeTimers({ doNotFake: ['nextTick'] })
+    const built = await ready()
+    const before = statusRequests(built)
+
+    built.connection.deliver(topics.control, appCommand)
+    await jest.advanceTimersByTimeAsync(3_500)
+    expect(statusRequests(built)).toBe(before + 1)
+    built.connection.deliverChannelStatus()
+    await jest.advanceTimersByTimeAsync(30_000)
+    expect(statusRequests(built)).toBe(before + 1)
+    await stopWithFakeTimers(built)
+  })
+
+  it('still asks when the only answer came on its own session topic', async () => {
+    // An answer to this plugin's own request says nothing about whether the
+    // gateway answers other clients, so it must not cancel the ask.
+    jest.useFakeTimers({ doNotFake: ['nextTick'] })
+    const built = await ready()
+    const before = statusRequests(built)
+
+    built.connection.deliver(topics.control, appCommand)
+    await jest.advanceTimersByTimeAsync(1_000)
+    built.connection.deliver(responseTopic(IDENTITY, 'channelstatus'), channelStatusFrame)
+    await jest.advanceTimersByTimeAsync(2_500)
+    expect(statusRequests(built)).toBe(before + 1)
+    await stopWithFakeTimers(built)
+  })
+
+  it('still asks when the prefix answer is for another channel', async () => {
+    jest.useFakeTimers({ doNotFake: ['nextTick'] })
+    const built = await ready()
+    const before = statusRequests(built)
+
+    built.connection.deliver(topics.control, appCommand)
+    await jest.advanceTimersByTimeAsync(1_000)
+    const channelTwo = structuredClone(channelStatusFrame) as { response: { channelStatus: { channelNumber: number } } }
+    channelTwo.response.channelStatus.channelNumber = 2
+    built.connection.deliver(topics.prefixStatus, channelTwo)
+    await jest.advanceTimersByTimeAsync(2_500)
+    // It was read as channel 2's status: the session asked what channel 2 is.
+    expect(built.log.calls.some((line) => line.includes('status before channelinfo'))).toBe(true)
+    expect(statusRequests(built)).toBe(before + 1)
+    await stopWithFakeTimers(built)
+  })
+
+  it.each([
+    ['null', null],
+    ['an array', [1, 2]],
+    ['a string', 'control'],
+  ])('ignores a command frame that is %s', async (_name, payload) => {
+    jest.useFakeTimers({ doNotFake: ['nextTick'] })
+    const built = await ready()
+    const before = statusRequests(built)
+    expect(() => built.connection.deliver(topics.control, payload)).not.toThrow()
+    await jest.advanceTimersByTimeAsync(30_000)
+    expect(statusRequests(built)).toBe(before)
+    await stopWithFakeTimers(built)
   })
 })

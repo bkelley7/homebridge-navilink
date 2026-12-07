@@ -53,6 +53,12 @@ export interface GatewayTopics {
   statusRequest: string
   /** Where a control command goes. */
   control: string
+  /**
+   * The status answer on the gateway prefix, as opposed to this session's
+   * own topic. A frame here after the app's command shows the gateway
+   * answers every client, so the session need not ask itself.
+   */
+  prefixStatus: string
   /** Everything to subscribe to, in one list. */
   subscriptions: readonly string[]
   /**
@@ -107,6 +113,7 @@ export function buildTopics(identity: TopicIdentity): GatewayTopics {
     start: `${gateway}status/start`,
     statusRequest: `${gateway}status/channelstatus`,
     control: `${gateway}control`,
+    prefixStatus: `${gateway}res/channelstatus`,
     // Both filters. By the MQTT spec `control/#` also matches `control`
     // itself, but on the NaviLink broker it does not: an NPE-240A2's app
     // published power commands to `control` and a `control/#` subscriber never

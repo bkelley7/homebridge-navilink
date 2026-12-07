@@ -68,7 +68,8 @@ Two prefixes, and which one a message uses is not arbitrary.
 ```
 cmd/1/navilink-a1b2c3d4e5f6/status/start            channel info request
 cmd/1/navilink-a1b2c3d4e5f6/status/channelstatus    status request
-cmd/1/navilink-a1b2c3d4e5f6/control                 every control command
+cmd/1/navilink-a1b2c3d4e5f6/control                 every control command (subscribed, separately)
+cmd/1/navilink-a1b2c3d4e5f6/control/#               commands below it, such as control/weeklyschedule (subscribed, separately)
 cmd/1/navilink-a1b2c3d4e5f6/res/channelinfo         channel descriptions (where answers arrive)
 cmd/1/navilink-a1b2c3d4e5f6/res/channelstatus       state (where answers arrive)
 cmd/1/navilink-a1b2c3d4e5f6/res/controlfail         a refused command
@@ -79,7 +80,7 @@ cmd/1/200000/100000/{clientId}/res/controlfail      nominated response topic
 evt/1/navilink-a1b2c3d4e5f6/app-connection          this client's last will
 ```
 
-The plugin subscribes to all seven `res/` and `connection` topics, and classifies a frame by its last path segment, not by an exact topic.
+The plugin subscribes to all seven `res/` and `connection` topics, and separately to `control` and `control/#` (see [Not every gateway answers on its prefix](#not-every-gateway-answers-on-its-prefix)). A frame directly under `res/` is classified by its last path segment; anything under `control` is another client's command.
 
 ### Answers arrive on the gateway prefix, for requests you did not make
 
@@ -91,9 +92,9 @@ The gateway prefix carries no client identity, so every client watching an appli
 
 An NPE-240A2's gateway does not. Watched with a client subscribed to everything under `cmd/{dt}/navilink-{mac}/#` while the NaviLink app made changes, it showed the app's commands and the app's status requests, and **not one answer**: they went only to the app's session topic. Left alone, the plugin would see such a change at its next poll, up to `statusIntervalSec` later.
 
-What that client *can* see is the app's command itself. So the plugin also subscribes to `cmd/{dt}/navilink-{mac}/control` and `cmd/{dt}/navilink-{mac}/control/#`. Both are needed: the MQTT spec says `control/#` also matches `control` itself, but the NaviLink broker does not deliver it that way. The app's power command, published to `control`, never reached a `control/#` subscriber, while its schedule write to `control/weeklyschedule` did. A command from any client but this one (told apart by `clientID`) is the cue to ask for status itself: three seconds after the last command in a burst, or ten seconds after the first if the app keeps sending, and again seven seconds after that, because the first answer after a change can still carry the old value. The command is not trusted as state: it says what the app asked for, and the status frames that follow say what the appliance did. On a gateway that does answer on its prefix this costs two redundant status requests per change made in the app.
+What that client *can* see is the app's command itself. So the plugin also subscribes to `cmd/{dt}/navilink-{mac}/control` and `cmd/{dt}/navilink-{mac}/control/#`. Both are needed: the MQTT spec says `control/#` also matches `control` itself, but the NaviLink broker does not deliver it that way. The app's power command, published to `control`, never reached a `control/#` subscriber, while its schedule write to `control/weeklyschedule` did. A command from any client but this one (told apart by `clientID`) is the cue to ask for status itself: three seconds after the last command in a burst, or ten seconds after the first if the app keeps sending, and again seven seconds after that, because the first answer after a change can still carry the old value. The command is not trusted as state: it says what the app asked for, and the status frames that follow say what the appliance did. On a gateway that does answer on its prefix, such as the NCB-240E, the plugin asks nothing: a status frame for that channel on the gateway prefix, after the command, cancels the ask and its recheck. Only a frame on the gateway prefix counts, because the answer to the plugin's own request arrives on its session topic and says nothing about what other clients see.
 
-That subscription is separate and not fatal. A policy that refused it would lose only this, with a warning saying changes made in the app will appear at the next poll.
+That subscription is separate and not fatal. A policy that refused it would lose only this, with a warning saying changes made in the app will appear at the next poll. A broker that answered the refusal by dropping the connection, not with a failure code, would fail that one attempt; the plugin's second attempt, a moment later, leaves the control topics out. Either way the warning appears once, and the plugin does not ask for them again until Homebridge restarts.
 
 With other clients' frames arriving, a request can end in the same segment as an answer. Answers are therefore recognised only directly under `res/`; anything under `control` is a command, never an answer.
 

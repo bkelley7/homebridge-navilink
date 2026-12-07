@@ -87,6 +87,13 @@ class NaviLinkSession {
     liveAnnounced = false;
     /** True after an unexpected drop, so the next connect is a recovery. */
     liveWasDown = false;
+    /**
+     * Set once the broker has refused the command topics, by a failure code or
+     * by dropping the connection. Every later connect, the hourly credential
+     * refresh included, leaves them out, so a refusal is warned about once and
+     * can never stop the session connecting twice.
+     */
+    commandTopicsRefused = false;
     /** True when the current wait ended because this plugin closed the socket. */
     lastCloseWasExpected = false;
     /**
@@ -548,15 +555,28 @@ class NaviLinkSession {
             .flatMap((gateway) => gateway.topics.subscriptions)
             .map((topic) => ({ topic, qos: 1 }));
         await connection.subscribe(topics);
-        await this.subscribeOptional(connection, [...this.gateways.values()].flatMap((gateway) => gateway.topics.commandSubscriptions), 'changes made in the NaviLink app will appear at the next status poll');
+        if (this.commandTopicsRefused) {
+            return;
+        }
+        try {
+            const granted = await this.subscribeOptional(connection, [...this.gateways.values()].flatMap((gateway) => gateway.topics.commandSubscriptions), 'changes made in the NaviLink app will appear at the next status poll');
+            this.commandTopicsRefused = !granted;
+        }
+        catch (error) {
+            // The broker dropped the connection over them. This attempt fails, and
+            // the next one, a moment later with the other signature, leaves them out.
+            this.commandTopicsRefused = true;
+            throw error;
+        }
     }
     /**
      * Subscribe to topics the session can do without.
      *
      * A separate SUBSCRIBE, so a refusal names these topics and nothing else,
      * and not fatal, unlike the status topics. Returns whether it was granted.
-     * A refusal that took the connection down is rethrown: that is not a
-     * refusal the session can carry on from.
+     * A refusal that took the connection down is warned about the same way and
+     * then rethrown, because this connection cannot carry on; the caller makes
+     * sure the next one does not ask again.
      */
     async subscribeOptional(connection, topics, consequence) {
         if (topics.length === 0) {
@@ -567,10 +587,10 @@ class NaviLinkSession {
             return true;
         }
         catch (error) {
+            this.log.warn(`${(0, utils_1.describeError)(error)}; ${consequence}`);
             if (!connection.isConnected) {
                 throw error;
             }
-            this.log.warn(`${(0, utils_1.describeError)(error)}; ${consequence}`);
             return false;
         }
     }
@@ -686,7 +706,7 @@ class NaviLinkSession {
                 this.handleChannelInfo(gateway, frame);
                 return;
             case 'channelstatus':
-                this.handleChannelStatus(gateway, frame);
+                this.handleChannelStatus(gateway, frame, topic === gateway.topics.prefixStatus);
                 return;
             case 'controlfail':
                 this.handleControlFailure(gateway, frame);
@@ -719,21 +739,6 @@ class NaviLinkSession {
         return this.gateways.size === 1 ? [...this.gateways.values()][0] : undefined;
     }
     /**
-     * A refused control command.
-     *
-     * This arrives on its own topic rather than as an answer to the publish, so
-     * it cannot be handed back to the accessory that asked. The frame names no
-     * command and echoes no correlation value that survives the round trip.
-     * (The cloud truncates the `sessionID` it echoes from milliseconds to
-     * seconds, so matching on it does not work either.) It is therefore logged,
-     * not thrown, and logged as a warning because a control that
-     * silently did nothing is exactly what a user needs to see.
-     *
-     * `failCode` 2 is the one documented value: commands sent too quickly. The
-     * gateway is locked out of control for a while afterwards, so the plugin
-     * stops sending rather than hammering a channel that is refusing.
-     */
-    /**
      * A command some client sent this gateway, seen on its control topic.
      *
      * Our own come back too, and are ignored by `clientID`: those already ask
@@ -745,15 +750,15 @@ class NaviLinkSession {
      * what the appliance did.
      */
     handleCommand(gateway, frame) {
-        const envelope = frame;
-        if (envelope.clientID === this.clientId) {
+        const envelope = (0, utils_1.asRecord)(frame);
+        if (envelope === undefined || envelope.clientID === this.clientId) {
             return;
         }
-        const channel = envelope.request?.control?.channelNumber;
+        const channel = (0, utils_1.asRecord)((0, utils_1.asRecord)(envelope.request)?.control)?.channelNumber;
         // A new change supersedes the recheck of an earlier one: its own cycle
         // asks twice.
         if (gateway.foreignRecheck !== undefined) {
-            clearTimeout(gateway.foreignRecheck);
+            clearTimeout(gateway.foreignRecheck.timer);
             gateway.foreignRecheck = undefined;
         }
         const pending = gateway.foreignRefresh;
@@ -782,7 +787,7 @@ class NaviLinkSession {
                 this.refreshAfterCommandLogged(gateway, due.channels);
             }, settings_1.FOREIGN_COMMAND_RECHECK_MS);
             recheck.unref?.();
-            gateway.foreignRecheck = recheck;
+            gateway.foreignRecheck = { timer: recheck, channels: due.channels };
         };
         const debounce = setTimeout(ask, settings_1.FOREIGN_COMMAND_REFRESH_MS);
         debounce.unref?.();
@@ -800,6 +805,30 @@ class NaviLinkSession {
             this.log.debug(`status refresh after another client's command failed: ${(0, utils_1.describeError)(error)}`);
         });
     }
+    /**
+     * Drop the pending ask, and its recheck, once the gateway has answered on
+     * its prefix for a channel they cover.
+     *
+     * A gateway that does that (the NCB-240E) sends every client the answer to
+     * the app's command, so asking again would only repeat it. One that answers
+     * only the client that asked (the NPE-240A2) sends nothing here, and the ask
+     * goes ahead. Per change, not remembered: a stray frame costs one refresh,
+     * not the feature.
+     */
+    cancelForeignRefresh(gateway, channelNumber) {
+        const covers = (channels) => channels === 'all' || channels.has(channelNumber);
+        const pending = gateway.foreignRefresh;
+        if (pending !== undefined && covers(pending.channels)) {
+            clearTimeout(pending.debounce);
+            clearTimeout(pending.deadline);
+            gateway.foreignRefresh = undefined;
+        }
+        const recheck = gateway.foreignRecheck;
+        if (recheck !== undefined && covers(recheck.channels)) {
+            clearTimeout(recheck.timer);
+            gateway.foreignRecheck = undefined;
+        }
+    }
     /** Ask for status on the channels another client's commands touched. */
     async refreshAfterCommand(gateway, channels) {
         const known = [...gateway.infoByChannel.keys()];
@@ -813,6 +842,21 @@ class NaviLinkSession {
             }
         }
     }
+    /**
+     * A refused control command.
+     *
+     * This arrives on its own topic rather than as an answer to the publish, so
+     * it cannot be handed back to the accessory that asked. The frame names no
+     * command and echoes no correlation value that survives the round trip.
+     * (The cloud truncates the `sessionID` it echoes from milliseconds to
+     * seconds, so matching on it does not work either.) It is therefore logged,
+     * not thrown, and logged as a warning because a control that
+     * silently did nothing is exactly what a user needs to see.
+     *
+     * `failCode` 2 is the one documented value: commands sent too quickly. The
+     * gateway is locked out of control for a while afterwards, so the plugin
+     * stops sending rather than hammering a channel that is refusing.
+     */
     handleControlFailure(gateway, frame) {
         const failCode = (0, utils_1.asRecord)((0, utils_1.asRecord)(frame)?.response)?.failCode;
         const label = this.nameFor(gateway.listed.macAddress);
@@ -842,10 +886,13 @@ class NaviLinkSession {
             this.log.debug(`status requests failed: ${(0, utils_1.describeError)(error)}`);
         });
     }
-    handleChannelStatus(gateway, frame) {
+    handleChannelStatus(gateway, frame, onPrefix = false) {
         const status = (0, channel_1.parseChannelStatus)(frame);
         if (status === undefined) {
             return;
+        }
+        if (onPrefix) {
+            this.cancelForeignRefresh(gateway, status.channelNumber);
         }
         const info = gateway.infoByChannel.get(status.channelNumber);
         if (info === undefined) {
@@ -1057,7 +1104,7 @@ class NaviLinkSession {
                 gateway.foreignRefresh = undefined;
             }
             if (gateway.foreignRecheck !== undefined) {
-                clearTimeout(gateway.foreignRecheck);
+                clearTimeout(gateway.foreignRecheck.timer);
                 gateway.foreignRecheck = undefined;
             }
         }

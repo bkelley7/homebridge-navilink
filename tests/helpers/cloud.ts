@@ -66,6 +66,12 @@ export class FakeConnection {
   /** Topics the broker refuses, the way a SUBACK failure code would. */
   refuseSubscriptions: string[] = []
 
+  /**
+   * Topics the broker answers by dropping the connection instead of with a
+   * failure code. The subscribe rejects and the connection is gone.
+   */
+  dropOnSubscriptions: string[] = []
+
   private messageHandler: ((message: MqttMessage) => void) | undefined
 
   private closeHandler: ((error: Error) => void) | undefined
@@ -90,6 +96,10 @@ export class FakeConnection {
   }
 
   subscribe(subscriptions: readonly { topic: string }[]): Promise<void> {
+    if (subscriptions.some((entry) => this.dropOnSubscriptions.includes(entry.topic))) {
+      this.isConnected = false
+      return Promise.reject(new Error('NaviLink broker closed the connection (code 1006)'))
+    }
     const refused = subscriptions.filter((entry) => this.refuseSubscriptions.includes(entry.topic))
     if (refused.length > 0) {
       return Promise.reject(new Error(`the broker refused ${refused.length} subscription(s)`))
