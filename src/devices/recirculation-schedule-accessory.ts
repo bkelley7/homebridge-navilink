@@ -24,8 +24,10 @@
  * The heater's Always, Intelligent and Weekly settings look identical in
  * every frame the cloud sends, and the NaviLink app shows its toggle in all
  * three, so this cannot tell them apart. The toggle is confirmed to work in
- * Weekly. Intelligent repeats a week it learned, so the toggle presumably
- * means the same there; in Always it is expected to change nothing.
+ * Weekly. In Always and Intelligent the write has been tried too: accepted,
+ * with the heater's setting and the week left as they were. Intelligent
+ * repeats a week it learned, so the toggle presumably means the same there;
+ * in Always it should make no difference to the pump.
  *
  * ## A press is a read and a write
  *
