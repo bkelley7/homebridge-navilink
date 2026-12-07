@@ -55,6 +55,17 @@
     { key: 'heating', label: 'Heating thermostat', requires: 'heating' },
     { key: 'power', label: 'Power switch' },
     { key: 'recirculation', label: 'HotButton recirculation switch', requires: 'recirculation' },
+    // Shown only for the family the schedule write has been tested on, and
+    // enabled where recirculation is a pump the heater runs itself
+    // (`onDemandUse: 3`), Internal or External: not None or HotButton. The
+    // heater's Always, Intelligent and Weekly settings cannot be told apart
+    // from the cloud, and the NaviLink app shows its toggle in all three.
+    {
+      key: 'recirculationSchedule',
+      label: 'Recirculation schedule switch: on follows the weekly schedule, off recirculates always',
+      requires: 'recirculationSchedule',
+      families: ['NPE2'],
+    },
     { key: 'fault', label: 'Fault sensor' },
     { key: 'dhwSensors', label: 'Hot water temperature sensors (in, out)' },
     {
@@ -87,6 +98,7 @@
     heating: 'this appliance has no space-heating loop',
     heatingSensors: 'this appliance has no space-heating loop',
     recirculation: 'this appliance does not report HotButton recirculation',
+    recirculationSchedule: 'recirculation is set to None or HotButton on the heater',
     outdoorSensor: 'no outdoor sensor is fitted',
   }
 
@@ -203,6 +215,7 @@
           dhw: device.dhw !== false,
           heating: device.heating === true,
           recirculation: device.recirculation === true,
+          recirculationSchedule: device.recirculationSchedule === true,
           // Offered until a sign-in says this is a water heater. These are
           // read-only tiles that report No Response on their own when there is
           // nothing behind them, and the page cannot know before it asks.
@@ -217,6 +230,7 @@
         heating: device.heating === true,
         power: device.power === true,
         recirculation: device.recirculation === true,
+        recirculationSchedule: device.recirculationSchedule === true,
         fault: device.fault === true,
         dhwSensors,
         heatingSensors,
@@ -491,6 +505,11 @@
 
     const options = el('div', { class: 'nl-options' })
     for (const accessory of ACCESSORIES) {
+      if (accessory.families && !familyAllows(accessory, device)) {
+        // Not greyed out but absent: no setting on this appliance would make
+        // it work, and a greyed row's reason would not be true of it.
+        continue
+      }
       const available = !accessory.requires || device.capabilities[accessory.requires] === true
       const label = available
         ? accessory.label
@@ -504,6 +523,22 @@
     }
     card.append(options)
     return card
+  }
+
+  /**
+   * Whether a row limited to some families belongs on this card.
+   *
+   * After a sign-in, by the family the appliance reported. Before one the
+   * family is not known, but a row the saved configuration has on could only
+   * have been ticked on a family it belongs to, so it is shown, ticked, like
+   * the other hardware rows. Any other appliance leaves the row out until a
+   * sign-in says what it is.
+   */
+  function familyAllows(accessory, device) {
+    if (device.known) {
+      return accessory.families.includes(device.family)
+    }
+    return device[accessory.key] === true
   }
 
   function refreshSummary() {

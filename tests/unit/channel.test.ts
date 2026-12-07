@@ -30,6 +30,10 @@ import channelInfoFrame from '../fixtures/ncb-240e.channelinfo.json'
 import channelStatusFrame from '../fixtures/ncb-240e.channelstatus.json'
 import waterHeaterInfoFrame from '../fixtures/nhw700-199ae.channelinfo.json'
 import waterHeaterStatusFrame from '../fixtures/nhw700-199ae.channelstatus.json'
+import npeExternalWeekly from '../fixtures/npe-240a2.channelinfo.external-weekly.json'
+import npeHotButton from '../fixtures/npe-240a2.channelinfo.external-hotbutton.json'
+import npeInternalAlways from '../fixtures/npe-240a2.channelinfo.internal-always.json'
+import npeNone from '../fixtures/npe-240a2.channelinfo.none.json'
 
 const info = parseChannelInfo(channelInfoFrame)[0]!
 const status = parseChannelStatus(channelStatusFrame)!
@@ -267,6 +271,48 @@ describe('decodeChannel', () => {
 
     expect(decoded.recirculationEquipped).toBe(true)
     expect(decoded.recirculationOn).toBe(true)
+  })
+
+  it('reads the recirculation schedule flag: 1 follows the schedule, 2 runs always', () => {
+    const on = decodeChannel({ info, status: { channelNumber: 1, raw: { ...status.raw, weeklyControl: 1 } } })!
+    const off = decodeChannel({ info, status: { channelNumber: 1, raw: { ...status.raw, weeklyControl: 2 } } })!
+
+    expect(on.recirculationScheduleOn).toBe(true)
+    expect(on.recirculationScheduleKnown).toBe(true)
+    expect(off.recirculationScheduleOn).toBe(false)
+    expect(off.recirculationScheduleKnown).toBe(true)
+  })
+
+  it('treats a missing or zero schedule flag as unknown, not as off', () => {
+    const zero = decodeChannel({ info, status: { channelNumber: 1, raw: { ...status.raw, weeklyControl: 0 } } })!
+    const { weeklyControl: _omitted, ...rest } = status.raw
+    const absent = decodeChannel({ info, status: { channelNumber: 1, raw: rest } })!
+
+    expect(zero.recirculationScheduleKnown).toBe(false)
+    expect(absent.recirculationScheduleKnown).toBe(false)
+  })
+
+  it.each([
+    // As recorded from an NPE-240A2 in each recirculation setting it offers.
+    ['None', npeNone, false],
+    ['External: HotButton', npeHotButton, false],
+    ['Internal: Always', npeInternalAlways, true],
+    ['External: Weekly', npeExternalWeekly, true],
+  ])('supports the schedule switch on an NPE-240A2 set to %s', (_setting, frame, supported) => {
+    const described = parseChannelInfo(frame)[0]!
+    // weeklyControl reads 1 in every one of those settings, so it decides nothing.
+    const decoded = decodeChannel({ info: described, status: { channelNumber: 1, raw: { ...status.raw, weeklyControl: 1 } } })!
+
+    expect(decoded.recirculationScheduleSupported).toBe(supported)
+  })
+
+  it('never supports the schedule switch outside the NPE2 family, whatever onDemandUse says', () => {
+    // The NCB-240E combi, claiming a self-running pump: the write has never
+    // been sent to one, so the switch is not offered there.
+    const described = { channelNumber: 1, raw: { ...info.raw, onDemandUse: 3 } }
+    const decoded = decodeChannel({ info: described, status: { channelNumber: 1, raw: { ...status.raw, weeklyControl: 1 } } })!
+
+    expect(decoded.recirculationScheduleSupported).toBe(false)
   })
 
   it('surfaces a fault code', () => {

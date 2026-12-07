@@ -146,6 +146,25 @@ export declare class NaviLinkSession {
      * credential refresh during a lockout does not forget it.
      */
     private readonly controlGate;
+    /** Gateways (by MAC) whose weekly-schedule answer topics are subscribed on this connection. */
+    private readonly scheduleSubscribed;
+    /**
+     * Gateways whose schedule topics the broker refused, by a failure code or
+     * by dropping the connection. Not asked for again until a restart, so one
+     * refusal is one warning and one gateway's refusal leaves the others alone.
+     * A SUBSCRIBE that went unanswered is not a refusal: it is asked again on
+     * the next connect.
+     */
+    private readonly scheduleRefused;
+    /** Schedule presses waiting to be written, per gateway MAC. */
+    private readonly scheduleQueues;
+    /** The schedule read waiting for its answer, per gateway MAC. */
+    private readonly scheduleWaiters;
+    /**
+     * A channel description a schedule press is waiting for, per gateway MAC.
+     * Given the channels that answer described, or undefined if it never came.
+     */
+    private readonly infoWaiters;
     /** Gateways already warned about as offline, so an hourly refresh does not repeat it. */
     private readonly warnedOffline;
     /** Configured gateways already warned about as missing from the account. */
@@ -193,6 +212,71 @@ export declare class NaviLinkSession {
      * {@link handleControlFailure}.
      */
     publishControl(deviceId: string, spec: ControlSpec): Promise<void>;
+    /**
+     * Make recirculation follow its weekly schedule, or run all the time.
+     *
+     * The protocol has no flag-only command: the write carries the whole week
+     * (see `api/schedule.ts`). So each press re-reads the channel description
+     * and the schedule from the appliance, refuses unless both say the write is
+     * safe, and writes the schedule back with only the flag changed. Never a
+     * remembered copy: the schedule may have been edited in the NaviLink app
+     * since, and writing an old copy back would silently undo that edit.
+     *
+     * Presses queue per gateway, and the last press for a channel wins, as on
+     * the other switches: a press made while another is being written waits
+     * for it, and a press that is still waiting is replaced by a newer one. A
+     * replaced press resolves when its replacement does.
+     */
+    publishRecirculationSchedule(deviceId: string, on: boolean): Promise<void>;
+    /** Write every waiting press for one gateway, oldest channel first. */
+    private drainScheduleQueue;
+    /**
+     * One press: describe, read, and write the schedule back with the flag set.
+     *
+     * The control-gate slot is taken first and held for long enough to read
+     * ({@link SCHEDULE_READ_ALLOWANCE_MS}), so nothing queued for the gateway
+     * can put seconds between reading the week and writing it back.
+     */
+    private writeScheduleFlag;
+    /**
+     * Ask for status right after a control.
+     *
+     * A PUBACK only means the broker has it. Confirmation that the appliance
+     * acted is a status frame, and asking for one now closes the loop in a
+     * second or two rather than at the next poll. The appliance's own
+     * post-control frame has been observed carrying the pre-control value, so
+     * this deliberately asks again rather than trusting it. A failed ask must
+     * not fail the HomeKit write: the command was already accepted.
+     */
+    private confirmControl;
+    /**
+     * Ask the gateway to describe its channels again, and return this one.
+     *
+     * Throws a {@link ControlRejectedError} ending in "nothing sent" when no
+     * description arrives, because then a schedule write does not happen. The
+     * channel must be in that answer: the channels kept from earlier ones are
+     * never removed, so one a fresh description leaves out would otherwise be
+     * judged on what it said before.
+     */
+    private describeChannel;
+    /**
+     * Read one channel's weekly schedule, or throw saying why it cannot be trusted.
+     *
+     * Every failure is a {@link ControlRejectedError} ending in "nothing sent",
+     * because each one is the reason a schedule write did not happen. The
+     * answer is matched to this read by `sessionID`, so a late answer to an
+     * earlier read, which may predate an edit made in the app, is never the
+     * week written back.
+     */
+    private readWeeklySchedule;
+    /**
+     * End every schedule press that is waiting on an answer.
+     *
+     * Called on stop and when the connection closes: the answer cannot arrive
+     * on a closed connection, and the read's timer is cleared rather than left
+     * to run out.
+     */
+    private abandonScheduleReads;
     /** True when this gateway is known and the live connection is up. */
     private isControllable;
     /**
@@ -298,6 +382,18 @@ export declare class NaviLinkSession {
      */
     private gatewayFor;
     /**
+     * A weekly-schedule answer.
+     *
+     * Only ever consumed by the schedule read in flight; nothing about the
+     * schedule is kept between switch presses (see
+     * {@link publishRecirculationSchedule}). The answer must echo that read's
+     * `sessionID`, truncated to seconds as the cloud does: a late answer to an
+     * earlier read could predate an edit made in the app, and writing it back
+     * would undo the edit. An answer for another channel is not this read's
+     * answer either.
+     */
+    private handleWeeklySchedule;
+    /**
      * A command some client sent this gateway, seen on its control topic.
      *
      * Our own come back too, and are ignored by `clientID`: those already ask
@@ -332,11 +428,12 @@ export declare class NaviLinkSession {
      *
      * This arrives on its own topic rather than as an answer to the publish, so
      * it cannot be handed back to the accessory that asked. The frame names no
-     * command and echoes no correlation value that survives the round trip.
-     * (The cloud truncates the `sessionID` it echoes from milliseconds to
-     * seconds, so matching on it does not work either.) It is therefore logged,
-     * not thrown, and logged as a warning because a control that
-     * silently did nothing is exactly what a user needs to see.
+     * command. A `sessionID` echoed truncated to seconds can be matched by
+     * prefix, as the schedule read is, but no failure frame has been recorded to
+     * show that it carries one, and two commands in the same second could not
+     * be told apart. It is therefore logged, not thrown, and logged as a
+     * warning because a control that silently did nothing is exactly what a
+     * user needs to see.
      *
      * `failCode` 2 is the one documented value: commands sent too quickly. The
      * gateway is locked out of control for a while afterwards, so the plugin

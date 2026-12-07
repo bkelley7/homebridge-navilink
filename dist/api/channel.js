@@ -9,8 +9,11 @@
  *
  * Two frame types carry everything the plugin knows. `channelinfo` is the
  * appliance's description of itself: what family it is, which scale it
- * speaks, what the installer set the setpoint limits to, whether a
- * recirculation pump is fitted. It changes only at commissioning.
+ * speaks, what the installer set the setpoint limits to, how recirculation
+ * is set up. It is settled at commissioning, but not
+ * fixed: an installer or owner can change the recirculation setting at the
+ * heater later, and `onDemandUse` changes with it. So a decision that
+ * replaces something on the appliance asks for it fresh first.
  * `channelstatus` is what it is doing now, and arrives continuously.
  *
  * They must be combined, not read separately: a setpoint from `channelstatus`
@@ -24,8 +27,12 @@
  * {@link hasDomesticHotWater} for `DHWUse`.
  */
 Object.defineProperty(exports, "__esModule", { value: true });
-exports.OPTIONAL_READINGS = exports.WATER_PROBES = void 0;
+exports.OPTIONAL_READINGS = exports.WATER_PROBES = exports.SCHEDULE_FAMILIES = exports.ON_DEMAND_USE_PUMP = void 0;
 exports.isFlagOn = isFlagOn;
+exports.isKnownFlag = isKnownFlag;
+exports.hasRecirculationPumpMode = hasRecirculationPumpMode;
+exports.isScheduleFamily = isScheduleFamily;
+exports.canWriteSchedule = canWriteSchedule;
 exports.waterProbeWireValues = waterProbeWireValues;
 exports.parseChannelInfo = parseChannelInfo;
 exports.parseChannelStatus = parseChannelStatus;
@@ -83,9 +90,52 @@ const SPACE_HEAT_FAMILIES = new Set([
  * features is fitted or enabled. So `1` is on, `2` is off.
  */
 const FLAG_ON = 1;
+/** The value meaning "off" or "not fitted" in the same fields. */
+const FLAG_OFF = 2;
 /** True for a flag field the appliance set to its "on" value. */
 function isFlagOn(value) {
     return value === FLAG_ON;
+}
+/** True for a flag the appliance set to on or off, rather than `0` (unknown) or absent. */
+function isKnownFlag(value) {
+    return value === FLAG_ON || value === FLAG_OFF;
+}
+/**
+ * `onDemandUse` when recirculation is a pump the appliance runs by itself.
+ *
+ * `onDemandUse` is not a plain flag on an NPE2: `1` is a HotButton, `2` no
+ * recirculation, `3` a pump the heater runs itself, set to Always,
+ * Intelligent or Weekly (see the NPE-240A2 fixtures). That holds for Internal
+ * and External alike (through the heater only, or a loop around the house),
+ * and with or without a separate pump on the PCB, which only
+ * `panelDipSwitchInfo` shows. Only the
+ * pump modes have a weekly schedule to follow, so only they get the schedule
+ * switch. Always, Intelligent and Weekly are indistinguishable in every frame
+ * the cloud sends, so the switch cannot be narrowed further than this.
+ */
+exports.ON_DEMAND_USE_PUMP = 3;
+/**
+ * The only family the schedule write has been tested on.
+ *
+ * `0x02000006` replaces a whole week. What it does on a combi, or on any
+ * family nobody has sent it to, is unknown, so it is never sent there. Widen
+ * this only with a capture from that family.
+ */
+exports.SCHEDULE_FAMILIES = new Set(['NPE2']);
+/** True when the appliance's recirculation is a pump it runs itself (Internal or External). */
+function hasRecirculationPumpMode(description) {
+    return description.onDemandUse === exports.ON_DEMAND_USE_PUMP;
+}
+/** True for a family the schedule switch may be offered on at all. */
+function isScheduleFamily(description) {
+    return exports.SCHEDULE_FAMILIES.has(familyOf(description));
+}
+/**
+ * True when the schedule switch can write to this channel: a tested family,
+ * with recirculation set to a pump the heater runs itself.
+ */
+function canWriteSchedule(description) {
+    return isScheduleFamily(description) && hasRecirculationPumpMode(description);
 }
 /**
  * True for a probe reading the appliance is not actually making.
@@ -307,6 +357,13 @@ function decodeChannel(input) {
         recirculationEquipped: isFlagOn(description.onDemandUse)
             || isFlagOn(description.recirculationUse),
         recirculationOn: isFlagOn(state.onDemandUseFlag),
+        // Confirmed on an NPE-240A2 by toggling the NaviLink app's schedule
+        // switch: `1` while recirculation follows the schedule, `2` while it runs
+        // all the time. It reads 1 in None and HotButton too, so whether a
+        // schedule applies at all comes from `onDemandUse`.
+        recirculationScheduleOn: isFlagOn(state.weeklyControl),
+        recirculationScheduleKnown: isKnownFlag(state.weeklyControl),
+        recirculationScheduleSupported: canWriteSchedule(description),
         readings: readUnitReadings(unit, faulted),
         observedAt: now,
     };

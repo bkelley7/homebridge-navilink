@@ -36,6 +36,12 @@ export interface ControlIntent {
   setHeatingSetpoint(native: number): Promise<void>
   /** Start or stop the recirculation pump. */
   setRecirculation(on: boolean): Promise<void>
+  /**
+   * Make recirculation follow its weekly schedule (on) or run all the time
+   * (off). Reads the schedule and writes it back unchanged; refuses rather
+   * than guesses if the schedule cannot be read exactly.
+   */
+  setRecirculationSchedule(on: boolean): Promise<void>
 }
 
 /** Everything an accessory needs from the platform that owns it. */

@@ -266,6 +266,15 @@ export declare const SETPOINT_COALESCE_MS = 800;
  */
 export declare const SWITCH_SETTLE_MS = 10000;
 /**
+ * How long a schedule press keeps its control-gate slot while it reads.
+ *
+ * A press describes the channel and reads the schedule before it writes; each
+ * was answered in about two seconds on an NPE-240A2. Holding the slot through
+ * both means a scene that queues other commands cannot put seconds between
+ * reading the week and writing it back.
+ */
+export declare const SCHEDULE_READ_ALLOWANCE_MS = 6000;
+/**
  * How stale an observation may be before it stops being reported as truth.
  *
  * A cloud session can stay connected while the *appliance* behind it has gone

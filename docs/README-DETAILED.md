@@ -23,7 +23,7 @@ Everything the [README](../README.md) summarises, in full.
 
 This plugin exposes the parts of a Navien appliance that HomeKit can express as a tile, a scene, an automation or a spoken command. That set is smaller than the protocol, on purpose. It talks to the North American NaviLink stack (`nlus`) only.
 
-Scheduling is the clearest example. The appliance has a weekly programme and the protocol has a command to set it, but HomeKit has no way to render a schedule and no vocabulary for one. A second scheduler would disagree with the one in the NaviLink app. That is worse than not having it.
+Scheduling is the clearest example. The appliance has a weekly programme and the protocol has a command to set it, but HomeKit has no way to render a schedule and no vocabulary for one. A second scheduler would disagree with the one in the NaviLink app. That is worse than not having it. What HomeKit *can* express is the app's on/off toggle for that schedule, so that is offered as a switch, and the schedule's contents are never edited here.
 
 HomeKit is good at noticing. The NaviLink app is not. A contact sensor that opens when the boiler faults will tell you before the shower does.
 
@@ -93,6 +93,24 @@ Starts the on-demand hot water recirculation pump, so hot water reaches a distan
 The appliance's first status frame after a press can still show the state from before it. For up to 10 seconds after a press, the tile ignores a frame that disagrees and stays where you put it, until a frame confirms the press. If none does, it shows what the appliance last reported.
 
 The settings page offers this only where the appliance reports HotButton recirculation (`onDemandUse` or `recirculationUse` reads `1`). That leaves out an appliance with no pump, and one whose pump it runs itself, such as an NPE-240A2 set to Always, Intelligent or Weekly, where a HotButton press is ignored. If you configure it by hand on such an appliance, it disables itself and logs `no HotButton recirculation`.
+
+### Recirculation schedule switch (`recirculationSchedule`)
+
+The NaviLink app's scheduled-recirculation toggle, with the same meaning. **On**: the pump follows the weekly schedule you set in the app. **Off**: it recirculates all the time. Useful for "always hot" while guests are staying, then back to the schedule, without opening the app.
+
+**Off is not "save energy".** It is the app's meaning, kept on purpose so the tile and the app never disagree: off means the pump runs all the time. Leave this switch out of any "turn everything off" or "leaving home" scene, or such a scene will start recirculating around the clock.
+
+The schedule's contents are never edited. The protocol has no command for the toggle alone: the write that flips it carries the whole week. So each change reads the schedule from the appliance, checks it is complete and well formed, and sends it back unchanged with only the toggle flipped. Each press also asks the heater to describe itself again first, because the recirculation setting can be changed at the heater at any time. A schedule answer is taken only if it answers that press's own read (matched by `sessionID`), so a late answer to an earlier read, which might predate an edit in the app, is never written back. A field the plugin does not recognise anywhere in the schedule is a reason to refuse, not to drop it. If the schedule cannot be read exactly, nothing is sent, the tile springs back, and the log says why (`schedule change failed: weekly schedule did not arrive; nothing sent`). A press that would not change anything sends nothing. Presses made in quick succession are written one at a time, and the last one wins. Like the other switches, a press holds the tile for a few seconds until the appliance agrees.
+
+**For an NPE2 heater whose recirculation is a pump it runs itself: Always, Intelligent or Weekly.** The write replaces the whole week, and it has only been tested on an NPE-240A2, so no other family is sent one; a capture from another family is welcome. The settings page offers it on an NPE2 whose recirculation is a pump it runs itself (`onDemandUse: 3`): Internal (through the heater only) or External (through a loop around the house), and whether or not a separate pump is connected to its PCB. It is not offered for None or HotButton or on other families; configured by hand on such a heater, it logs `not available: needs an NPE2 heater with recirculation set to Always, Intelligent or Weekly` once, reads as No Response, and sends nothing. The heater does not report whether that pump is set to Always, Intelligent or Weekly: every frame the cloud sends is the same in all three, and the NaviLink app looks the same in all three too, its schedule toggle included. So the plugin cannot hide the switch in any of them. It has been tested in all three on an NPE-240A2: each write was accepted, the heater stayed on the setting chosen at its panel, and the week in the app was unchanged. What the toggle means depends on the setting:
+
+- **Weekly:** on follows the schedule you set in the app; off recirculates all the time. Confirmed on an NPE-240A2.
+- **Intelligent:** Navien's user guide says the heater will "detect DHW use for a week and repeat the detected cycle". That is a weekly schedule of its own making, so the toggle presumably turns it on and off as it does in Weekly. The schedule the plugin reads and writes back here is the one the app shows, and it is left unchanged. Not yet observed: what the pump does with the toggle off.
+- **Always:** the setting already recirculates all the time, so the toggle is expected to make no difference to the pump. Flipping it changes neither the setting nor the schedule.
+
+Tick it if yours is set to Weekly. In Intelligent it is safe and expected to work the same way; if you watch what the pump does with it off, please open an issue with what you see.
+
+Its state comes from `weeklyControl`. The HotButton switch's check (`onDemandUse: 1`) is a different setting, which is why that switch is not offered on a heater in a pump mode.
 
 ### Fault sensor (`fault`)
 
@@ -184,6 +202,7 @@ A trailing space on the password is trimmed. A password manager will happily pas
 | `heating` | boolean | `false` | Space-heating thermostat |
 | `power` | boolean | `false` | Power switch |
 | `recirculation` | boolean | `false` | Recirculation switch |
+| `recirculationSchedule` | boolean | `false` | Recirculation schedule switch: on follows the schedule, off recirculates always |
 | `fault` | boolean | `false` | Fault contact sensor |
 | `dhwSensors` | boolean | `false` | Hot water in and out sensors |
 | `heatingSensors` | boolean | `false` | Heating flow and return sensors. Only for an appliance with a heating loop |
@@ -349,7 +368,7 @@ In rough order, matching [FEATURES.md](FEATURES.md#not-built-yet):
 5. A cascade-aware summary accessory
 6. Fault-code names in the log instead of a number to look up
 
-Weekly schedules, commissioning settings and descaling reminders are [not planned](FEATURES.md#not-planned).
+Editing weekly schedules, commissioning settings and descaling reminders are [not planned](FEATURES.md#not-planned).
 
 ## PagerDuty
 

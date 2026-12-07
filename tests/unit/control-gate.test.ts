@@ -126,6 +126,28 @@ describe('lockout', () => {
   })
 })
 
+describe('check', () => {
+  it('refuses a locked-out gateway without taking a slot', async () => {
+    const built = build()
+    built.gate.lock('a1b2c3d4e5f6')
+    expect(() => built.gate.check('a1b2c3d4e5f6')).toThrow(/rate limited/)
+  })
+
+  it('takes no slot, so a command right after it is not delayed', async () => {
+    const built = build()
+    built.gate.check('a1b2c3d4e5f6')
+    built.gate.check('a1b2c3d4e5f6')
+    await built.send('a1b2c3d4e5f6')
+    expect(built.sent).toHaveLength(1)
+  })
+
+  it('refuses once the gate is closed', () => {
+    const built = build()
+    built.gate.close()
+    expect(() => built.gate.check('a1b2c3d4e5f6')).toThrow(ControlRejectedError)
+  })
+})
+
 describe('the clock stepping backwards', () => {
   it('does not make the next command wait for the size of the step', async () => {
     // Slots are wall-clock times. An NTP correction of an hour used to leave

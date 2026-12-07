@@ -1,0 +1,218 @@
+/**
+ * Copyright (c) 2026 tbaur
+ *
+ * Licensed under the Apache License, Version 2.0
+ * See LICENSE file for full license text
+ *
+ * @fileoverview The weekly recirculation schedule, read so it can be written
+ * back unchanged.
+ *
+ * The appliance has one flag, `weeklyControl`, that decides whether the
+ * recirculation pump follows the weekly schedule (`1`) or runs all the time
+ * (`2`). The NaviLink app shows it as a toggle. But the protocol has no
+ * command that sets that flag alone: `0x02000006` carries the flag *and the
+ * whole week's schedule* together. Sniffed from the app on an NPE2.
+ *
+ * So flipping the toggle means reading the schedule, changing nothing in it,
+ * and sending it back with the new flag. Everything here exists to make
+ * "changing nothing" certain. A schedule that does not parse exactly is
+ * rejected, never repaired, because a repaired schedule written back is the
+ * user's schedule silently rewritten.
+ *
+ * The read and the write spell the list differently, and order the days
+ * differently:
+ *
+ * | | Key | Days |
+ * | --- | --- | --- |
+ * | Read answer (`res/weeklyschedule`) | `weeklySchdList`, plus `totalDayCount` | 1..7 |
+ * | Write (`control/weeklyschedule`) | `weeklyScheduleList` | 7..1 |
+ *
+ * Both are accepted on the way in, and the write's spelling and order are what
+ * {@link parseWeeklySchedule} returns, so a frame this plugin sends matches the
+ * app's.
+ *
+ * A key this file does not know is a reason to refuse, not to drop it. A
+ * firmware that adds a field to a slot would otherwise lose it on the way
+ * back, which is the schedule rewritten. Problems name the day, the slot and
+ * the key, never a time: they reach the log, and logs get pasted into issues.
+ */
+
+import { asRecord, readInteger } from '../utils/records'
+
+/** One switching point in a day: at `hh:mm`, the pump turns on or off. */
+export interface ScheduleSlot {
+  /** Position within the day, from 1. */
+  num: number
+  hh: number
+  mm: number
+  /** `1` turns recirculation on at this time, `2` turns it off. */
+  flag: number
+}
+
+/** One day of the schedule. */
+export interface ScheduleDay {
+  /** `1` to `7`. */
+  day: number
+  /** How many slots follow. Always equals `schdList.length` once validated. */
+  schdCnt: number
+  schdList: ScheduleSlot[]
+}
+
+/** A schedule answer that passed every check. */
+export interface WeeklySchedule {
+  channelNumber: number | undefined
+  /** The enable flag as the schedule answer reported it, if it did. */
+  weeklyControl: number | undefined
+  /** Seven days, day 7 first, in exactly the shape the write expects. */
+  days: ScheduleDay[]
+}
+
+/** Either a trustworthy schedule, or every reason it is not one. */
+export type ParsedSchedule =
+  | { ok: true; schedule: WeeklySchedule }
+  | { ok: false; problems: string[] }
+
+const DAYS_IN_WEEK = 7
+
+/** The keys each level may carry, as recorded on an NPE-240A2 and as the app writes them. */
+const KNOWN_KEYS = {
+  /** `response.weeklySchedule` in a read answer. */
+  wrapper: new Set(['channelNumber', 'channel']),
+  /** The channel: the read answer's, or the write's `request.control`. */
+  channel: new Set(['channelNumber', 'weeklyControl', 'totalDayCount', 'weeklySchdList', 'weeklyScheduleList']),
+  day: new Set(['day', 'schdCnt', 'schdList']),
+  slot: new Set(['num', 'hh', 'mm', 'flag']),
+}
+
+/** Each key of a record that is not in `known`. */
+function unknownKeys(record: Readonly<Record<string, unknown>>, known: ReadonlySet<string>): string[] {
+  return Object.keys(record).filter((key) => !known.has(key))
+}
+
+/** A problem line for each key not in `known`. Names the key only, never its value. */
+function reportUnknown(
+  problems: string[],
+  where: string,
+  record: Readonly<Record<string, unknown>> | undefined,
+  known: ReadonlySet<string>,
+): void {
+  if (record === undefined) {
+    return
+  }
+  for (const key of unknownKeys(record, known)) {
+    problems.push(`${where}: unknown key ${JSON.stringify(key)}`)
+  }
+}
+
+/**
+ * Read a weekly schedule out of a read answer or a write frame.
+ *
+ * Returns `ok: false` with every problem found, rather than the first, so a
+ * log line says everything that was wrong at once. A single problem is enough
+ * to refuse: see the file header.
+ */
+export function parseWeeklySchedule(frame: unknown): ParsedSchedule {
+  const root = asRecord(frame)
+  const body = asRecord(root?.response) ?? asRecord(asRecord(root?.request)?.control) ?? root
+  // The read answer nests the channel: response.weeklySchedule.channel.
+  const wrapper = asRecord(body?.weeklySchedule)
+  const channel = asRecord(wrapper?.channel) ?? body
+  const raw = channel?.weeklySchdList ?? channel?.weeklyScheduleList
+  if (!Array.isArray(raw)) {
+    return { ok: false, problems: ['no weekly schedule list in the frame'] }
+  }
+
+  const problems: string[] = []
+  reportUnknown(problems, 'schedule', wrapper, KNOWN_KEYS.wrapper)
+  reportUnknown(problems, 'channel', channel, KNOWN_KEYS.channel)
+  const totalDayCount = channel?.totalDayCount
+  if (totalDayCount !== undefined && totalDayCount !== raw.length) {
+    problems.push(`totalDayCount ${String(totalDayCount)} but ${raw.length} days listed`)
+  }
+  if (raw.length !== DAYS_IN_WEEK) {
+    problems.push(`expected ${DAYS_IN_WEEK} days, got ${raw.length}`)
+  }
+
+  const seen = new Set<number>()
+  const days: ScheduleDay[] = []
+  raw.forEach((entry, index) => {
+    const day = asRecord(entry)
+    if (day === undefined) {
+      problems.push(`entry ${index}: not an object`)
+      return
+    }
+    const dayNumber = day.day
+    if (!isIntegerIn(dayNumber, 1, DAYS_IN_WEEK)) {
+      problems.push(`entry ${index}: day ${JSON.stringify(dayNumber)} is not 1-7`)
+      return
+    }
+    if (seen.has(dayNumber)) {
+      problems.push(`day ${dayNumber} repeated`)
+      return
+    }
+    seen.add(dayNumber)
+    reportUnknown(problems, `day ${dayNumber}`, day, KNOWN_KEYS.day)
+    if (!Array.isArray(day.schdList)) {
+      problems.push(`day ${dayNumber}: no slot list`)
+      return
+    }
+    if (day.schdCnt !== day.schdList.length) {
+      problems.push(
+        `day ${dayNumber}: schdCnt ${JSON.stringify(day.schdCnt)} but ${day.schdList.length} slots`,
+      )
+    }
+    const slots: ScheduleSlot[] = []
+    day.schdList.forEach((candidate, slotIndex) => {
+      const where = `day ${dayNumber} slot ${slotIndex}`
+      const slot = asRecord(candidate)
+      if (slot === undefined) {
+        problems.push(`${where}: not an object`)
+        return
+      }
+      const before = problems.length
+      reportUnknown(problems, where, slot, KNOWN_KEYS.slot)
+      const ranges: [keyof ScheduleSlot, number, number][] = [
+        ['num', 1, 99],
+        ['hh', 0, 23],
+        ['mm', 0, 59],
+        ['flag', 1, 2],
+      ]
+      for (const [key, min, max] of ranges) {
+        if (!isIntegerIn(slot[key], min, max)) {
+          problems.push(`${where}: ${key} missing or out of range`)
+        }
+      }
+      if (problems.length > before) {
+        return
+      }
+      // Copied field by field, so nothing the appliance added rides along
+      // into a frame we send, and the shape is exactly the app's.
+      slots.push({
+        num: slot.num as number,
+        hh: slot.hh as number,
+        mm: slot.mm as number,
+        flag: slot.flag as number,
+      })
+    })
+    days.push({ day: dayNumber, schdCnt: day.schdList.length, schdList: slots })
+  })
+
+  if (problems.length > 0) {
+    return { ok: false, problems }
+  }
+  // Day 7 first, as the app writes it. Whole days move; no slot does.
+  days.sort((a, b) => b.day - a.day)
+  return {
+    ok: true,
+    schedule: {
+      channelNumber: readInteger(wrapper?.channelNumber ?? channel?.channelNumber),
+      weeklyControl: readInteger(channel?.weeklyControl),
+      days,
+    },
+  }
+}
+
+function isIntegerIn(value: unknown, min: number, max: number): value is number {
+  return typeof value === 'number' && Number.isInteger(value) && value >= min && value <= max
+}
+

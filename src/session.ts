@@ -40,6 +40,8 @@ import { randomUUID } from 'node:crypto'
 import {
   decodeChannel,
   familyOf,
+  hasRecirculationPumpMode,
+  isScheduleFamily,
   parseChannelInfo,
   parseChannelStatus,
   unitCountOf,
@@ -57,6 +59,8 @@ import {
   channelInfoRequest,
   channelStatusRequest,
   requestContextFor,
+  weeklyScheduleControl,
+  weeklyScheduleRequest,
   type ControlInput,
   type OutboundFrame,
   type RequestContext,
@@ -67,6 +71,7 @@ import {
   type ListedDevice,
   type NaviLinkSessionTokens,
 } from './api/rest'
+import { parseWeeklySchedule, type ScheduleDay } from './api/schedule'
 import {
   buildTopics,
   classifyTopic,
@@ -90,6 +95,7 @@ import {
   RECONNECT_BACKOFF_FLOOR_MS,
   RECONNECT_BACKOFF_MAX_MS,
   RECONNECT_STABLE_SESSION_MS,
+  SCHEDULE_READ_ALLOWANCE_MS,
   STATUS_RESPONSE_TIMEOUT_MS,
 } from './settings'
 import type {
@@ -117,7 +123,9 @@ import {
   maskEmail,
   MQTT_CHANNEL,
   ProtocolError,
+  raceTimeout,
   sleep,
+  TIMED_OUT,
   type ResolvedAccount,
 } from './utils'
 
@@ -194,6 +202,56 @@ interface GatewayState {
     timer: ReturnType<typeof setTimeout>
     channels: Set<number> | 'all'
   } | undefined
+}
+
+/** One channel's newest schedule press, and every caller waiting on it. */
+interface ScheduleWish {
+  on: boolean
+  settle: { resolve: () => void; reject: (error: unknown) => void }[]
+}
+
+/** The schedule presses for one gateway. */
+interface ScheduleQueue {
+  running: boolean
+  /** By channel number; a newer press for a channel replaces its wish. */
+  pending: Map<number, ScheduleWish>
+}
+
+/** A schedule read waiting for its answer. */
+interface ScheduleWaiter {
+  channelNumber: number
+  /** The `sessionID` the read was sent with. The answer echoes it, truncated. */
+  sessionId: string
+  resolve: (frame: unknown) => void
+}
+
+/** What a schedule read found. */
+interface ReadSchedule {
+  days: ScheduleDay[]
+  weeklyControl: number | undefined
+}
+
+/** Settles a schedule read whose connection went away. */
+const SCHEDULE_READ_ABANDONED: unique symbol = Symbol('schedule read abandoned')
+
+/** `weeklyControl`: follow the weekly schedule. */
+const SCHEDULE_ON = 1
+
+/** `weeklyControl`: recirculate all the time. */
+const SCHEDULE_OFF = 2
+
+/**
+ * The shortest echo of a `sessionID` that is matched. The cloud truncates
+ * the milliseconds it is sent to seconds: ten digits.
+ */
+const SESSION_ID_ECHO_MIN = 10
+
+/** The first entry of a map, in insertion order. */
+function firstEntry<K, V>(map: ReadonlyMap<K, V>): [K, V] | undefined {
+  for (const entry of map) {
+    return entry
+  }
+  return undefined
 }
 
 /** Owns the plugin's entire relationship with the NaviLink cloud. */
@@ -293,6 +351,30 @@ export class NaviLinkSession {
    * credential refresh during a lockout does not forget it.
    */
   private readonly controlGate: ControlGate
+
+  /** Gateways (by MAC) whose weekly-schedule answer topics are subscribed on this connection. */
+  private readonly scheduleSubscribed = new Set<string>()
+
+  /**
+   * Gateways whose schedule topics the broker refused, by a failure code or
+   * by dropping the connection. Not asked for again until a restart, so one
+   * refusal is one warning and one gateway's refusal leaves the others alone.
+   * A SUBSCRIBE that went unanswered is not a refusal: it is asked again on
+   * the next connect.
+   */
+  private readonly scheduleRefused = new Set<string>()
+
+  /** Schedule presses waiting to be written, per gateway MAC. */
+  private readonly scheduleQueues = new Map<string, ScheduleQueue>()
+
+  /** The schedule read waiting for its answer, per gateway MAC. */
+  private readonly scheduleWaiters = new Map<string, ScheduleWaiter>()
+
+  /**
+   * A channel description a schedule press is waiting for, per gateway MAC.
+   * Given the channels that answer described, or undefined if it never came.
+   */
+  private readonly infoWaiters = new Map<string, (described: readonly ChannelInfo[] | undefined) => void>()
 
   /** Gateways already warned about as offline, so an hourly refresh does not repeat it. */
   private readonly warnedOffline = new Set<string>()
@@ -416,6 +498,7 @@ export class NaviLinkSession {
   async stop(): Promise<void> {
     this.running = false
     this.clearTimers()
+    this.abandonScheduleReads()
     this.backoffSleep?.interrupt()
     this.controlGate.close()
     this.abort.abort()
@@ -461,17 +544,252 @@ export class NaviLinkSession {
       responseTopic: responseTopic(gateway.context, 'channelstatus'),
     })
     await connection.publish(frame.topic, frame.payload, STATUS_RESPONSE_TIMEOUT_MS)
-    // A PUBACK only means the broker has it. Confirmation that the appliance
-    // acted is a status frame, and asking for one now closes the loop in a
-    // second or two rather than at the next poll. The appliance's own
-    // post-control frame has been observed carrying the pre-control value, so
-    // this deliberately asks again rather than trusting it. A failed ask must
-    // not fail the HomeKit write: the command was already accepted.
+    await this.confirmControl(gateway, parsed.channel)
+  }
+
+  /**
+   * Make recirculation follow its weekly schedule, or run all the time.
+   *
+   * The protocol has no flag-only command: the write carries the whole week
+   * (see `api/schedule.ts`). So each press re-reads the channel description
+   * and the schedule from the appliance, refuses unless both say the write is
+   * safe, and writes the schedule back with only the flag changed. Never a
+   * remembered copy: the schedule may have been edited in the NaviLink app
+   * since, and writing an old copy back would silently undo that edit.
+   *
+   * Presses queue per gateway, and the last press for a channel wins, as on
+   * the other switches: a press made while another is being written waits
+   * for it, and a press that is still waiting is replaced by a newer one. A
+   * replaced press resolves when its replacement does.
+   */
+  async publishRecirculationSchedule(deviceId: string, on: boolean): Promise<void> {
+    const parsed = parseDeviceId(deviceId)
+    if (parsed === undefined || !this.isControllable(parsed.mac)) {
+      throw new ControlRejectedError('the appliance is not connected')
+    }
+    if (!this.scheduleSubscribed.has(parsed.mac)) {
+      throw new ControlRejectedError('weekly schedule topics unavailable; nothing sent')
+    }
+    let queue = this.scheduleQueues.get(parsed.mac)
+    if (queue === undefined) {
+      queue = { running: false, pending: new Map() }
+      this.scheduleQueues.set(parsed.mac, queue)
+    }
+    const pending = queue.pending
+    const done = new Promise<void>((resolve, reject) => {
+      const wish = pending.get(parsed.channel)
+      if (wish === undefined) {
+        pending.set(parsed.channel, { on, settle: [{ resolve, reject }] })
+      } else {
+        wish.on = on
+        wish.settle.push({ resolve, reject })
+      }
+    })
+    if (!queue.running) {
+      queue.running = true
+      this.drainScheduleQueue(parsed.mac, queue).catch((error: unknown) => {
+        // Each wish is settled inside; reaching here is a bug.
+        this.log.error(`schedule queue stopped: ${describeError(error)}`)
+      })
+    }
+    return done
+  }
+
+  /** Write every waiting press for one gateway, oldest channel first. */
+  private async drainScheduleQueue(mac: string, queue: ScheduleQueue): Promise<void> {
     try {
-      await this.requestStatus(gateway, parsed.channel)
+      for (let next = firstEntry(queue.pending); next !== undefined; next = firstEntry(queue.pending)) {
+        const [channel, wish] = next
+        queue.pending.delete(channel)
+        try {
+          await this.writeScheduleFlag(mac, channel, wish.on)
+          for (const waiting of wish.settle) {
+            waiting.resolve()
+          }
+        } catch (error) {
+          for (const waiting of wish.settle) {
+            waiting.reject(error)
+          }
+        }
+      }
+    } finally {
+      queue.running = false
+    }
+  }
+
+  /**
+   * One press: describe, read, and write the schedule back with the flag set.
+   *
+   * The control-gate slot is taken first and held for long enough to read
+   * ({@link SCHEDULE_READ_ALLOWANCE_MS}), so nothing queued for the gateway
+   * can put seconds between reading the week and writing it back.
+   */
+  private async writeScheduleFlag(mac: string, channelNumber: number, on: boolean): Promise<void> {
+    await this.controlGate.acquire(mac, SCHEDULE_READ_ALLOWANCE_MS)
+    // The setting at the heater can change at any time, and #79's captures
+    // show `onDemandUse` changing with it, so the description is fetched
+    // fresh rather than trusted from connect. This is the last check before a
+    // write that replaces the week: a None or HotButton heater, or a family
+    // the write has not been tested on, never gets one, whoever asks.
+    const described = await this.describeChannel(mac, channelNumber)
+    if (!isScheduleFamily(described.raw)) {
+      throw new ControlRejectedError(
+        `the schedule write has not been tested on ${familyOf(described.raw)} appliances; nothing sent`,
+      )
+    }
+    if (!hasRecirculationPumpMode(described.raw)) {
+      throw new ControlRejectedError('recirculation is not in a scheduled pump mode; nothing sent')
+    }
+    const read = await this.readWeeklySchedule(mac, channelNumber)
+    const gateway = this.gateways.get(mac)
+    const connection = this.connection
+    if (gateway === undefined || connection?.isConnected !== true) {
+      throw new ControlRejectedError('the appliance is not connected')
+    }
+    const wanted = on ? SCHEDULE_ON : SCHEDULE_OFF
+    if (read.weeklyControl === wanted) {
+      // Every write replaces the week, so one that changes nothing is not made.
+      this.log.debug(`${this.nameFor(mac, channelNumber)}: schedule flag already ${wanted}; nothing sent`)
+      await this.confirmControl(gateway, channelNumber)
+      return
+    }
+    // The slot was taken before the read, so a lockout the cloud reported
+    // since then has not been seen yet. The write is the command it applies to.
+    this.controlGate.check(mac)
+    this.options.metrics?.command()
+    const frame = weeklyScheduleControl({
+      context: gateway.context,
+      topics: gateway.topics,
+      responseTopic: responseTopic(gateway.context, 'weeklyschedule'),
+      channelNumber,
+      on,
+      days: read.days,
+    })
+    await connection.publish(frame.topic, frame.payload, STATUS_RESPONSE_TIMEOUT_MS)
+    // The read may have run past its allowance; space whatever comes next
+    // from the write itself.
+    this.controlGate.touch(mac)
+    await this.confirmControl(gateway, channelNumber)
+  }
+
+  /**
+   * Ask for status right after a control.
+   *
+   * A PUBACK only means the broker has it. Confirmation that the appliance
+   * acted is a status frame, and asking for one now closes the loop in a
+   * second or two rather than at the next poll. The appliance's own
+   * post-control frame has been observed carrying the pre-control value, so
+   * this deliberately asks again rather than trusting it. A failed ask must
+   * not fail the HomeKit write: the command was already accepted.
+   */
+  private async confirmControl(gateway: GatewayState, channelNumber: number): Promise<void> {
+    try {
+      await this.requestStatus(gateway, channelNumber)
     } catch (error) {
       this.log.debug(`post-control status request failed: ${describeError(error)}`)
     }
+  }
+
+  /**
+   * Ask the gateway to describe its channels again, and return this one.
+   *
+   * Throws a {@link ControlRejectedError} ending in "nothing sent" when no
+   * description arrives, because then a schedule write does not happen. The
+   * channel must be in that answer: the channels kept from earlier ones are
+   * never removed, so one a fresh description leaves out would otherwise be
+   * judged on what it said before.
+   */
+  private async describeChannel(mac: string, channelNumber: number): Promise<ChannelInfo> {
+    const gateway = this.gateways.get(mac)
+    if (gateway === undefined || this.connection?.isConnected !== true) {
+      throw new ControlRejectedError('the appliance is not connected')
+    }
+    const answered = new Promise<readonly ChannelInfo[] | undefined>((resolve) => {
+      this.infoWaiters.set(mac, resolve)
+    })
+    let fresh: readonly ChannelInfo[]
+    try {
+      await this.requestChannelInfo(gateway)
+      const result = await raceTimeout(answered, STATUS_RESPONSE_TIMEOUT_MS)
+      if (result === TIMED_OUT || result === undefined) {
+        throw new ControlRejectedError('channel description did not arrive; nothing sent')
+      }
+      fresh = result
+    } finally {
+      this.infoWaiters.delete(mac)
+    }
+    const described = fresh.find((channel) => channel.channelNumber === channelNumber)
+    if (described === undefined) {
+      throw new ControlRejectedError(`channel ${channelNumber} not in the fresh description; nothing sent`)
+    }
+    return described
+  }
+
+  /**
+   * Read one channel's weekly schedule, or throw saying why it cannot be trusted.
+   *
+   * Every failure is a {@link ControlRejectedError} ending in "nothing sent",
+   * because each one is the reason a schedule write did not happen. The
+   * answer is matched to this read by `sessionID`, so a late answer to an
+   * earlier read, which may predate an edit made in the app, is never the
+   * week written back.
+   */
+  private async readWeeklySchedule(mac: string, channelNumber: number): Promise<ReadSchedule> {
+    const gateway = this.gateways.get(mac)
+    const connection = this.connection
+    if (gateway === undefined || connection?.isConnected !== true) {
+      throw new ControlRejectedError('the appliance is not connected')
+    }
+    const request = weeklyScheduleRequest({
+      context: gateway.context,
+      topics: gateway.topics,
+      responseTopic: responseTopic(gateway.context, 'weeklyschedule'),
+      channelNumber,
+    })
+    const sessionId = asNonEmptyString(asRecord(JSON.parse(request.payload) as unknown)?.sessionID)
+    if (sessionId === undefined) {
+      throw new ControlRejectedError('internal: schedule read has no sessionID; nothing sent')
+    }
+    const answered = new Promise<unknown>((resolve) => {
+      this.scheduleWaiters.set(mac, { channelNumber, sessionId, resolve })
+    })
+    try {
+      await connection.publish(request.topic, request.payload, STATUS_RESPONSE_TIMEOUT_MS)
+      const frame = await raceTimeout(answered, STATUS_RESPONSE_TIMEOUT_MS)
+      if (frame === TIMED_OUT) {
+        throw new ControlRejectedError('weekly schedule did not arrive; nothing sent')
+      }
+      if (frame === SCHEDULE_READ_ABANDONED) {
+        throw new ControlRejectedError('the connection closed during the schedule read; nothing sent')
+      }
+      const parsed = parseWeeklySchedule(frame)
+      if (!parsed.ok) {
+        throw new ControlRejectedError(
+          `weekly schedule not trusted (${parsed.problems.join('; ')}); nothing sent`,
+        )
+      }
+      return { days: parsed.schedule.days, weeklyControl: parsed.schedule.weeklyControl }
+    } finally {
+      this.scheduleWaiters.delete(mac)
+    }
+  }
+
+  /**
+   * End every schedule press that is waiting on an answer.
+   *
+   * Called on stop and when the connection closes: the answer cannot arrive
+   * on a closed connection, and the read's timer is cleared rather than left
+   * to run out.
+   */
+  private abandonScheduleReads(): void {
+    for (const waiter of this.scheduleWaiters.values()) {
+      waiter.resolve(SCHEDULE_READ_ABANDONED)
+    }
+    this.scheduleWaiters.clear()
+    for (const waiter of this.infoWaiters.values()) {
+      waiter(undefined)
+    }
+    this.infoWaiters.clear()
   }
 
   /** True when this gateway is known and the live connection is up. */
@@ -795,6 +1113,34 @@ export class NaviLinkSession {
       gateways.flatMap((gateway) => gateway.topics.commandSubscriptions),
       'changes made in the NaviLink app may wait for the next status poll',
     )
+    // Per gateway, and only for one with a schedule switch: an account that
+    // never asked for the switch must not be put at risk by its topics, and
+    // one gateway's refusal must not take the switch away from another.
+    this.scheduleSubscribed.clear()
+    for (const gateway of gateways) {
+      const mac = gateway.listed.macAddress
+      const wanted = this.options.devices.some(
+        (device) => device.recirculationSchedule && parseDeviceId(device.id)?.mac === mac,
+      )
+      if (!wanted || this.scheduleRefused.has(mac)) {
+        continue
+      }
+      try {
+        const outcome = await this.subscribeOptional(
+          connection,
+          gateway.topics.scheduleSubscriptions,
+          `${this.nameFor(mac)}: recirculation schedule unavailable`,
+        )
+        if (outcome === 'granted') {
+          this.scheduleSubscribed.add(mac)
+        } else if (outcome === 'refused') {
+          this.scheduleRefused.add(mac)
+        }
+      } catch (error) {
+        this.scheduleRefused.add(mac)
+        throw error
+      }
+    }
   }
 
   /**
@@ -868,6 +1214,7 @@ export class NaviLinkSession {
     }
     this.connection = undefined
     this.clearTimers()
+    this.abandonScheduleReads()
     this.lastCloseWasExpected = error instanceof ConnectionError && error.expected
     if (this.running && !this.lastCloseWasExpected) {
       this.liveWasDown = true
@@ -996,6 +1343,9 @@ export class NaviLinkSession {
       case 'command':
         this.handleCommand(gateway, frame)
         return
+      case 'weeklyschedule':
+        this.handleWeeklySchedule(gateway, frame)
+        return
       case 'connection':
         this.log.debug(`${this.nameFor(gateway.listed.macAddress)}: gateway connection event`)
         return
@@ -1018,7 +1368,8 @@ export class NaviLinkSession {
     }
     // A session topic carries no MAC, but an answer names its appliance. The
     // account-wide subscription receives the app's answers for every gateway
-    // of this type in the home, configured here or not, so a frame that names
+    // of this type in the home, configured here or not, and the schedule
+    // answer arrives only on a session topic. So a frame that names
     // an appliance this plugin does not drive is nobody's here.
     const named = asNonEmptyString(asRecord(asRecord(frame)?.response)?.macAddress)?.toLowerCase()
     if (named !== undefined) {
@@ -1033,6 +1384,38 @@ export class NaviLinkSession {
     // ambiguity; with several the frame is dropped rather than attributed to
     // the wrong appliance, and the gateway prefix carries it anyway.
     return this.gateways.size === 1 ? [...this.gateways.values()][0] : undefined
+  }
+
+  /**
+   * A weekly-schedule answer.
+   *
+   * Only ever consumed by the schedule read in flight; nothing about the
+   * schedule is kept between switch presses (see
+   * {@link publishRecirculationSchedule}). The answer must echo that read's
+   * `sessionID`, truncated to seconds as the cloud does: a late answer to an
+   * earlier read could predate an edit made in the app, and writing it back
+   * would undo the edit. An answer for another channel is not this read's
+   * answer either.
+   */
+  private handleWeeklySchedule(gateway: GatewayState, frame: unknown): void {
+    const mac = gateway.listed.macAddress
+    const waiter = this.scheduleWaiters.get(mac)
+    if (waiter === undefined) {
+      this.log.debug(`${this.nameFor(mac)}: unrequested weekly schedule`)
+      return
+    }
+    const echoed = asNonEmptyString(asRecord(frame)?.sessionID)
+    if (echoed === undefined || echoed.length < SESSION_ID_ECHO_MIN || !waiter.sessionId.startsWith(echoed)) {
+      this.log.debug(`${this.nameFor(mac)}: weekly schedule answering another request; ignored`)
+      return
+    }
+    const parsed = parseWeeklySchedule(frame)
+    const channel = parsed.ok ? parsed.schedule.channelNumber : undefined
+    if (channel !== undefined && channel !== waiter.channelNumber) {
+      return
+    }
+    this.scheduleWaiters.delete(mac)
+    waiter.resolve(frame)
   }
 
   /**
@@ -1154,11 +1537,12 @@ export class NaviLinkSession {
    *
    * This arrives on its own topic rather than as an answer to the publish, so
    * it cannot be handed back to the accessory that asked. The frame names no
-   * command and echoes no correlation value that survives the round trip.
-   * (The cloud truncates the `sessionID` it echoes from milliseconds to
-   * seconds, so matching on it does not work either.) It is therefore logged,
-   * not thrown, and logged as a warning because a control that
-   * silently did nothing is exactly what a user needs to see.
+   * command. A `sessionID` echoed truncated to seconds can be matched by
+   * prefix, as the schedule read is, but no failure frame has been recorded to
+   * show that it carries one, and two commands in the same second could not
+   * be told apart. It is therefore logged, not thrown, and logged as a
+   * warning because a control that silently did nothing is exactly what a
+   * user needs to see.
    *
    * `failCode` 2 is the one documented value: commands sent too quickly. The
    * gateway is locked out of control for a while afterwards, so the plugin
@@ -1194,6 +1578,13 @@ export class NaviLinkSession {
     )
     this.logChannelFamilies(gateway)
     this.warnMissingChannels(gateway)
+    const waiter = this.infoWaiters.get(gateway.listed.macAddress)
+    if (waiter !== undefined) {
+      // Asked for by a schedule press, which reads status itself afterwards.
+      this.infoWaiters.delete(gateway.listed.macAddress)
+      waiter(channels)
+      return
+    }
     // Now that the channels and their unit counts are known, ask each for its
     // state. Nothing before this point can be decoded: `channelinfo` carries
     // the temperature scale. `requestAllStatus` settles every request itself.

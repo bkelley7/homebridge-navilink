@@ -17,7 +17,10 @@ exports.isProbeKind = isProbeKind;
  *
  * `dhw` and `heating` are the two thermostats, which are the point of the
  * plugin. `power` is the appliance's own power state. `recirculation` triggers
- * the on-demand hot-water pump on units that have one. `fault` is a contact
+ * the on-demand hot-water pump on units that have one. `recirculationSchedule`
+ * decides whether a self-running recirculation pump follows its weekly
+ * schedule or runs all the time, as the NaviLink app's schedule toggle does.
+ * `fault` is a contact
  * sensor that opens on an error code. The rest are read-only temperature
  * probes, each of which exists only when the appliance actually reports it.
  */
@@ -26,6 +29,7 @@ exports.ACCESSORY_KINDS = [
     'heating',
     'power',
     'recirculation',
+    'recirculationSchedule',
     'fault',
     'outdoor',
     'dhwOutlet',

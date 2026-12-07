@@ -348,6 +348,7 @@ describe('a successful discovery', () => {
       heating: false,
       power: false,
       recirculation: false,
+      recirculationSchedule: false,
       fault: false,
       dhwSensors: false,
       heatingSensors: false,

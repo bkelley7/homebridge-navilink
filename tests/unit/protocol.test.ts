@@ -21,9 +21,14 @@ import {
   OnOff,
   powerControl,
   PROTOCOL_VERSION,
+  weeklyScheduleControl,
+  weeklyScheduleRequest,
   type RequestContext,
 } from '../../src/api/protocol'
+import { parseWeeklySchedule, type ScheduleDay } from '../../src/api/schedule'
 import { buildTopics, responseTopic } from '../../src/api/topics'
+import scheduleFrame from '../fixtures/npe-240a2.weeklyschedule.json'
+import appScheduleWrite from '../fixtures/npe-240a2.weeklyschedule-control.app.json'
 
 const context: RequestContext = {
   macAddress: 'a1b2c3d4e5f6',
@@ -235,5 +240,109 @@ describe('appDisconnectWill', () => {
 
     expect(will.event.connection).toEqual({ os: 'A', status: 0 })
     expect(will.sessionID).toBe('')
+  })
+})
+
+describe('the weekly schedule', () => {
+  const parsed = parseWeeklySchedule(scheduleFrame)
+  if (!parsed.ok) {
+    throw new Error(`fixture should parse: ${parsed.problems.join('; ')}`)
+  }
+  const days: readonly ScheduleDay[] = parsed.schedule.days
+  const scheduleInput = {
+    context,
+    topics,
+    responseTopic: responseTopic(context, 'weeklyschedule'),
+    channelNumber: 1,
+  }
+
+  type ScheduleWrite = {
+    responseTopic: string
+    requestTopic: string
+    request: Record<string, unknown> & {
+      control: { channelNumber: number; weeklyControl: number; weeklyScheduleList: ScheduleDay[] }
+    }
+  }
+
+  it('is read with 0x01000006 on its own status topic, as the app does', () => {
+    const frame = weeklyScheduleRequest(scheduleInput)
+    const body = parse(frame.payload)
+    expect(frame.topic).toBe('cmd/1/navilink-a1b2c3d4e5f6/status/weeklyschedule')
+    expect(body.requestTopic).toBe(frame.topic)
+    expect(body.responseTopic).toBe('cmd/1/200000/100000/client-1/res/weeklyschedule')
+    expect(body.request).toEqual({
+      additionalValue: context.additionalValue,
+      command: 16_777_222,
+      deviceType: 1,
+      macAddress: 'a1b2c3d4e5f6',
+      status: { channelNumber: 1 },
+    })
+  })
+
+  it('is written with 0x02000006 on control/weeklyschedule, with no mode or param', () => {
+    const frame = weeklyScheduleControl({ ...scheduleInput, on: false, days })
+    const body = JSON.parse(frame.payload) as ScheduleWrite
+    expect(frame.topic).toBe('cmd/1/navilink-a1b2c3d4e5f6/control/weeklyschedule')
+    expect(body.requestTopic).toBe(frame.topic)
+    expect(body.request.command).toBe(33_554_438)
+    expect(Object.keys(body.request.control).sort())
+      .toEqual(['channelNumber', 'weeklyControl', 'weeklyScheduleList'])
+  })
+
+  it('encodes on as 1 and off as 2, like every other flag', () => {
+    const on = JSON.parse(weeklyScheduleControl({ ...scheduleInput, on: true, days }).payload) as ScheduleWrite
+    const off = JSON.parse(weeklyScheduleControl({ ...scheduleInput, on: false, days }).payload) as ScheduleWrite
+    expect(on.request.control.weeklyControl).toBe(1)
+    expect(off.request.control.weeklyControl).toBe(2)
+  })
+
+  it('carries the schedule it was given, unchanged, in both directions', () => {
+    for (const on of [true, false]) {
+      const body = JSON.parse(weeklyScheduleControl({ ...scheduleInput, on, days }).payload) as ScheduleWrite
+      expect(body.request.control.weeklyScheduleList).toEqual(days)
+      // And it reads back as the same week, so the write is a round trip.
+      const reread = parseWeeklySchedule(body)
+      if (!reread.ok) {throw new Error(reread.problems.join('; '))}
+      expect(reread.schedule.days).toEqual(days)
+    }
+  })
+
+  it("matches the NaviLink app's own write, key for key and day for day", () => {
+    // The app's write and the read answer were recorded in the same session,
+    // carrying the same week; the fixtures carry the same invented times.
+    // Only sessionID, a timestamp, can differ. Key order is not compared: the
+    // app's own order changes from one write to the next.
+    const appContext: RequestContext = {
+      macAddress: 'a1b2c3d4e5f6',
+      deviceType: 2,
+      homeSeq: '200000',
+      userSeq: '100000',
+      clientId: 'navilink-app-client',
+      additionalValue: '',
+    }
+    const frame = weeklyScheduleControl({
+      context: appContext,
+      topics: buildTopics(appContext),
+      responseTopic: responseTopic(appContext, 'weeklyschedule'),
+      channelNumber: 1,
+      on: false,
+      days,
+    })
+    const mine = JSON.parse(frame.payload) as Record<string, unknown>
+    const { sessionID: mySession, ...myRest } = mine
+    const { sessionID: appSession, ...appRest } = appScheduleWrite as Record<string, unknown>
+    expect(frame.topic).toBe(appScheduleWrite.requestTopic)
+    expect(myRest).toEqual(appRest)
+    expect(typeof mySession).toBe(typeof appSession)
+    expect(String(mySession)).toMatch(/^[0-9]{13}$/)
+    expect(appScheduleWrite.request.control.weeklyScheduleList.map((day) => day.day)).toEqual([7, 6, 5, 4, 3, 2, 1])
+  })
+
+  it('copies the schedule, so a caller editing its array afterwards changes nothing sent', () => {
+    const mine = structuredClone(days) as ScheduleDay[]
+    const frame = weeklyScheduleControl({ ...scheduleInput, on: true, days: mine })
+    mine[0]!.schdList[0]!.hh = 3
+    const body = JSON.parse(frame.payload) as ScheduleWrite
+    expect(body.request.control.weeklyScheduleList).toEqual(days)
   })
 })

@@ -274,6 +274,7 @@ export interface ControlCalls {
   dhwSetpoint: number[]
   heatSetpoint: number[]
   recirculation: boolean[]
+  recirculationSchedule: boolean[]
 }
 
 /** Everything a test needs to drive one accessory. */
@@ -289,6 +290,11 @@ export interface Harness {
   setObservation(next: ChannelObservation | undefined): void
   /** Make the next control call of any kind reject. */
   failNextControl(error: Error): void
+  /**
+   * Keep the next control call of any kind pending until the returned
+   * function is called: with nothing to succeed, with an error to fail.
+   */
+  holdNextControl(): (error?: Error) => void
   service(name: string): FakeService
   /**
    * Hand optimistic writes back to an accessory as `post-set` observations.
@@ -330,10 +336,12 @@ export function harness(overrides: {
     dhwSetpoint: [],
     heatSetpoint: [],
     recirculation: [],
+    recirculationSchedule: [],
   }
   const optimistic: Partial<ChannelObservation>[] = []
   let observation = overrides.observation
   let nextFailure: Error | undefined
+  let nextHold: Promise<void> | undefined
   let postSetTarget: Parameters<Harness['loopback']>[0] | undefined
 
   /** Record a call, or reject with the failure a test armed. */
@@ -344,6 +352,11 @@ export function harness(overrides: {
       return Promise.reject(error)
     }
     bucket.push(value)
+    if (nextHold !== undefined) {
+      const held = nextHold
+      nextHold = undefined
+      return held
+    }
     return Promise.resolve()
   }
 
@@ -353,6 +366,7 @@ export function harness(overrides: {
     setDomesticHotWaterSetpoint: (native) => record(control.dhwSetpoint, native),
     setHeatingSetpoint: (native) => record(control.heatSetpoint, native),
     setRecirculation: (on) => record(control.recirculation, on),
+    setRecirculationSchedule: (on) => record(control.recirculationSchedule, on),
   }
 
   const hap = fakeHap()
@@ -386,6 +400,13 @@ export function harness(overrides: {
     },
     failNextControl: (error) => {
       nextFailure = error
+    },
+    holdNextControl: () => {
+      let settle: (error?: Error) => void = () => undefined
+      nextHold = new Promise<void>((resolve, reject) => {
+        settle = (error) => (error === undefined ? resolve() : reject(error))
+      })
+      return (error) => settle(error)
     },
     service: (name: string) => {
       const found = accessory.getService(name)
@@ -444,6 +465,9 @@ export function observation(
     heatReturn: 97,
     recirculationEquipped: true,
     recirculationOn: false,
+    recirculationScheduleOn: true,
+    recirculationScheduleKnown: true,
+    recirculationScheduleSupported: true,
     readings: { errorCode: 0, subErrorCode: 0 },
     observedAt: 1_700_000_000_000,
     ...overrides,

@@ -45,6 +45,7 @@ const device: ResolvedDevice = {
   heating: false,
   power: false,
   recirculation: false,
+  recirculationSchedule: false,
   fault: false,
   dhwSensors: false,
   heatingSensors: false,
@@ -1524,5 +1525,558 @@ describe('a change made by another client', () => {
     await jest.advanceTimersByTimeAsync(30_000)
     expect(statusRequests(built)).toBe(before)
     await stopWithFakeTimers(built)
+  })
+})
+
+describe('the recirculation schedule', () => {
+  // Built on the NPE-240A2 fixtures: the only family the write is sent to.
+  const scheduleFrame = require('../fixtures/npe-240a2.weeklyschedule.json') as ScheduleFrame
+  const npeWeekly = require('../fixtures/npe-240a2.channelinfo.external-weekly.json') as unknown
+  const npeNone = require('../fixtures/npe-240a2.channelinfo.none.json') as unknown
+  const npeHotButton = require('../fixtures/npe-240a2.channelinfo.external-hotbutton.json') as unknown
+  const ncbInfo = require('../fixtures/ncb-240e.channelinfo.json') as {
+    response: { channelInfo: { channelList: { channel: Record<string, unknown> }[] } }
+  }
+  const topics = buildTopics(IDENTITY)
+  const scheduled: ResolvedDevice = { ...device, recirculationSchedule: true }
+  const INFO = `cmd/1/navilink-${MAC}/res/channelinfo`
+
+  interface ScheduleFrame {
+    sessionID: string
+    response: {
+      macAddress: string
+      weeklySchedule: { channelNumber: number; channel: { weeklyControl: number; weeklySchdList: unknown[] } }
+    }
+  }
+
+  /** The NCB-240E combi, claiming a self-running pump: a family never written to. */
+  function ncbClaimingAPump(): unknown {
+    const frame = structuredClone(ncbInfo)
+    frame.response.channelInfo.channelList[0]!.channel.onDemandUse = 3
+    return frame
+  }
+
+  /** A session whose appliance is an NPE-240A2 set to External: Weekly. */
+  async function ready(devices: readonly ResolvedDevice[] = [scheduled]): Promise<Built> {
+    const built = await started({ devices })
+    built.connection.deliver(INFO, npeWeekly)
+    built.connection.deliverChannelStatus()
+    await drain()
+    return built
+  }
+
+  const published = (built: Built, topic: string): Record<string, unknown>[] => built.connection.published
+    .filter((entry) => entry.topic === topic)
+    .map((entry) => JSON.parse(entry.payload) as Record<string, unknown>)
+
+  const flagsWritten = (built: Built): number[] => published(built, topics.scheduleControl)
+    .map((frame) => (frame.request as { control: { weeklyControl: number } }).control.weeklyControl)
+
+  /** The sessionID of the newest schedule read, as the cloud echoes it: seconds. */
+  function echoOfLastRead(built: Built): string {
+    const reads = published(built, topics.scheduleRequest)
+    return String(reads.at(-1)?.sessionID).slice(0, 10)
+  }
+
+  /** The schedule answer, on the session topic this client nominated, echoing the newest read. */
+  function answer(
+    built: Built,
+    change: (frame: ScheduleFrame) => void = () => undefined,
+    topic?: string,
+  ): void {
+    const frame = structuredClone(scheduleFrame)
+    frame.sessionID = echoOfLastRead(built)
+    change(frame)
+    const clientId = built.connection.options.clientId
+    built.connection.deliver(
+      topic ?? `cmd/1/${IDENTITY.homeSeq}/${IDENTITY.userSeq}/${clientId}/res/weeklyschedule`,
+      frame,
+    )
+  }
+
+  /** Answer the description request a press starts with, then let the read go out. */
+  async function describe_(built: Built, info: unknown = npeWeekly): Promise<void> {
+    await drain()
+    built.connection.deliver(INFO, info)
+    await drain()
+  }
+
+  /** One whole press: describe, read, answer with the given flag. */
+  async function press(built: Built, on: boolean, flag = 1): Promise<void> {
+    const writing = built.session.publishRecirculationSchedule(DEVICE_ID, on)
+    await describe_(built)
+    answer(built, (frame) => {
+      frame.response.weeklySchedule.channel.weeklyControl = flag
+    })
+    await writing
+  }
+
+  it('reads the schedule, then writes it back unchanged with only the flag changed', async () => {
+    const built = await ready()
+    const writing = built.session.publishRecirculationSchedule(DEVICE_ID, false)
+    await drain()
+    // First a fresh description, and nothing else yet.
+    expect(built.connection.published.at(-1)?.topic).toBe(topics.start)
+    expect(published(built, topics.scheduleRequest)).toHaveLength(0)
+
+    await describe_(built)
+    expect(published(built, topics.scheduleRequest)).toHaveLength(1)
+    expect(published(built, topics.scheduleControl)).toHaveLength(0)
+
+    answer(built)
+    await writing
+
+    const writes = published(built, topics.scheduleControl)
+    expect(writes).toHaveLength(1)
+    const control = (writes[0]!.request as { control: { weeklyControl: number; weeklyScheduleList: { day: number }[] } }).control
+    expect(control.weeklyControl).toBe(2)
+    // The same seven days that were read, in the app's 7..1 order.
+    const recorded = scheduleFrame.response.weeklySchedule.channel.weeklySchdList
+    expect(control.weeklyScheduleList).toEqual([...recorded].reverse())
+    // And then asks for status, as every control does.
+    expect(built.connection.published.at(-1)?.topic).toBe(topics.statusRequest)
+    await built.session.stop()
+  })
+
+  it.each([
+    ['None', npeNone],
+    ['HotButton', npeHotButton],
+  ])('reads nothing and writes nothing when the heater is set to %s', async (_label, info) => {
+    const built = await ready()
+    const writing = built.session.publishRecirculationSchedule(DEVICE_ID, false)
+    const outcome = expect(writing).rejects.toThrow(/not in a scheduled pump mode; nothing sent/)
+    await describe_(built, info)
+    await outcome
+    expect(published(built, topics.scheduleRequest)).toHaveLength(0)
+    expect(published(built, topics.scheduleControl)).toHaveLength(0)
+    await built.session.stop()
+  })
+
+  it('reads nothing and writes nothing on a family the write has not been tested on', async () => {
+    // The NCB-240E combi, even with onDemandUse 3: what 0x02000006 does there
+    // is unknown, so it is never sent.
+    const built = await ready()
+    const writing = built.session.publishRecirculationSchedule(DEVICE_ID, false)
+    const outcome = expect(writing).rejects.toThrow(/not been tested on NCB appliances; nothing sent/)
+    await describe_(built, ncbClaimingAPump())
+    await outcome
+    expect(published(built, topics.scheduleRequest)).toHaveLength(0)
+    expect(published(built, topics.scheduleControl)).toHaveLength(0)
+    await built.session.stop()
+  })
+
+  it('checks the description fetched for the press, not the one from connect', async () => {
+    // Connected while set to Weekly, then set to None at the heater.
+    const built = await ready()
+    const writing = built.session.publishRecirculationSchedule(DEVICE_ID, false)
+    const outcome = expect(writing).rejects.toThrow(/not in a scheduled pump mode/)
+    await describe_(built, npeNone)
+    await outcome
+    expect(published(built, topics.scheduleControl)).toHaveLength(0)
+    await built.session.stop()
+  })
+
+  it('does not sweep every channel for status when a press asks for the description', async () => {
+    const built = await ready()
+    const before = published(built, topics.statusRequest).length
+    const writing = built.session.publishRecirculationSchedule(DEVICE_ID, false)
+    await describe_(built)
+    expect(published(built, topics.statusRequest)).toHaveLength(before)
+    answer(built)
+    await writing
+    await built.session.stop()
+  })
+
+  it('writes nothing when the schedule already has the wanted flag, and still asks for status', async () => {
+    const built = await ready()
+    // The recorded schedule is on (weeklyControl 1).
+    await press(built, true, 1)
+    expect(published(built, topics.scheduleControl)).toHaveLength(0)
+    expect(built.connection.published.at(-1)?.topic).toBe(topics.statusRequest)
+    await built.session.stop()
+  })
+
+  it('subscribes to the schedule answers only for a gateway with the switch', async () => {
+    const without = await ready([device])
+    expect(without.connection.subscribed.some((topic) => topic.endsWith('weeklyschedule'))).toBe(false)
+    await without.session.stop()
+
+    const withSwitch = await ready()
+    expect(withSwitch.connection.subscribed.filter((topic) => topic.endsWith('/weeklyschedule')))
+      .toHaveLength(2)
+    await withSwitch.session.stop()
+  })
+
+  it('refuses, sending nothing, when the schedule topics were never subscribed', async () => {
+    const built = await ready([device])
+    const before = built.connection.published.length
+    await expect(built.session.publishRecirculationSchedule(DEVICE_ID, false))
+      .rejects.toThrow(/schedule topics unavailable/)
+    expect(built.connection.published).toHaveLength(before)
+    await built.session.stop()
+  })
+
+  it('asks for the schedule topics again on the next connect after a SUBSCRIBE that went unanswered', async () => {
+    jest.useFakeTimers({ doNotFake: ['nextTick'] })
+    const connections: FakeConnection[] = []
+    const built = await started({
+      devices: [scheduled],
+      onConnection: (connection) => {
+        if (connections.length === 0) {
+          connection.unansweredSubscriptions = [`cmd/1/navilink-${MAC}/res/weeklyschedule`]
+        }
+        connections.push(connection)
+      },
+    })
+    await jest.advanceTimersByTimeAsync(0)
+    expect(built.connection.subscribed).not.toContain(`cmd/1/navilink-${MAC}/res/weeklyschedule`)
+    await expect(built.session.publishRecirculationSchedule(DEVICE_ID, false))
+      .rejects.toThrow(/schedule topics unavailable/)
+
+    built.connection.drop()
+    await jest.advanceTimersByTimeAsync(600_000)
+    expect(connections.length).toBeGreaterThan(1)
+    expect(built.connection.isConnected).toBe(true)
+    expect(built.connection.subscribed).toContain(`cmd/1/navilink-${MAC}/res/weeklyschedule`)
+    expect(built.log.calls.filter((line) => line.startsWith('warn') && line.includes('recirculation schedule unavailable')))
+      .toHaveLength(1)
+    const stopping = built.session.stop()
+    await jest.advanceTimersByTimeAsync(100)
+    await stopping
+  })
+
+  it('also accepts the answer on the gateway prefix', async () => {
+    const built = await ready()
+    const writing = built.session.publishRecirculationSchedule(DEVICE_ID, false)
+    await describe_(built)
+    answer(built, undefined, `cmd/1/navilink-${MAC}/res/weeklyschedule`)
+    await writing
+    expect(published(built, topics.scheduleControl)).toHaveLength(1)
+    await built.session.stop()
+  })
+
+  it('sends no write when the schedule answer does not validate', async () => {
+    const built = await ready()
+    const writing = built.session.publishRecirculationSchedule(DEVICE_ID, false)
+    const outcome = expect(writing).rejects.toThrow(/not trusted.*nothing sent/)
+    await describe_(built)
+    answer(built, (frame) => {
+      frame.response.weeklySchedule.channel.weeklySchdList.pop()
+    })
+    await outcome
+    expect(published(built, topics.scheduleControl)).toHaveLength(0)
+    await built.session.stop()
+  })
+
+  it('sends no write when no schedule answer arrives', async () => {
+    jest.useFakeTimers({ doNotFake: ['nextTick'] })
+    const built = await ready()
+    const writing = built.session.publishRecirculationSchedule(DEVICE_ID, false)
+    const outcome = expect(writing).rejects.toThrow(/did not arrive; nothing sent/)
+    await describe_(built)
+    await jest.advanceTimersByTimeAsync(60_000)
+    await outcome
+    expect(published(built, topics.scheduleControl)).toHaveLength(0)
+    jest.useRealTimers()
+    await built.session.stop()
+  })
+
+  it('ignores an answer for another channel', async () => {
+    jest.useFakeTimers({ doNotFake: ['nextTick'] })
+    const built = await ready()
+    const writing = built.session.publishRecirculationSchedule(DEVICE_ID, false)
+    const outcome = expect(writing).rejects.toThrow(/did not arrive/)
+    await describe_(built)
+    answer(built, (frame) => {
+      frame.response.weeklySchedule.channelNumber = 2
+    })
+    await jest.advanceTimersByTimeAsync(60_000)
+    await outcome
+    expect(published(built, topics.scheduleControl)).toHaveLength(0)
+    jest.useRealTimers()
+    await built.session.stop()
+  })
+
+  it('ignores an answer that echoes no sessionID, or another one', async () => {
+    jest.useFakeTimers({ doNotFake: ['nextTick'] })
+    const built = await ready()
+    const writing = built.session.publishRecirculationSchedule(DEVICE_ID, false)
+    const outcome = expect(writing).rejects.toThrow(/did not arrive/)
+    await describe_(built)
+    answer(built, (frame) => {
+      frame.sessionID = ''
+    })
+    answer(built, (frame) => {
+      frame.sessionID = '1000000000'
+    })
+    await jest.advanceTimersByTimeAsync(60_000)
+    await outcome
+    expect(published(built, topics.scheduleControl)).toHaveLength(0)
+    jest.useRealTimers()
+    await built.session.stop()
+  })
+
+  it('never writes back a late answer to an earlier read', async () => {
+    // The earlier read timed out. Its answer, arriving during the next press,
+    // may predate an edit made in the app since, and writing it back would
+    // undo that edit.
+    jest.useFakeTimers({ doNotFake: ['nextTick'] })
+    const built = await ready()
+    const first = built.session.publishRecirculationSchedule(DEVICE_ID, false)
+    const firstOutcome = expect(first).rejects.toThrow(/did not arrive/)
+    await describe_(built)
+    const earlierEcho = echoOfLastRead(built)
+    await jest.advanceTimersByTimeAsync(30_000)
+    await firstOutcome
+
+    built.setNow(NOW + 60_000)
+    jest.setSystemTime(NOW + 60_000)
+    const second = built.session.publishRecirculationSchedule(DEVICE_ID, false)
+    await jest.advanceTimersByTimeAsync(10_000)
+    await describe_(built)
+    expect(echoOfLastRead(built)).not.toBe(earlierEcho)
+    answer(built, (frame) => {
+      frame.sessionID = earlierEcho
+    })
+    await drain()
+    expect(published(built, topics.scheduleControl)).toHaveLength(0)
+
+    // The answer to this read is taken.
+    answer(built)
+    await second
+    expect(published(built, topics.scheduleControl)).toHaveLength(1)
+    jest.useRealTimers()
+    await built.session.stop()
+  })
+
+  it('lets the last of two opposite presses win, writing each in turn', async () => {
+    jest.useFakeTimers({ doNotFake: ['nextTick'] })
+    const built = await ready()
+    // Off, then on a second later, while the off press is still reading.
+    const off = built.session.publishRecirculationSchedule(DEVICE_ID, false)
+    await describe_(built)
+    await jest.advanceTimersByTimeAsync(1_000)
+    const on = built.session.publishRecirculationSchedule(DEVICE_ID, true)
+    answer(built)
+    await off
+    expect(flagsWritten(built)).toEqual([2])
+
+    // The on press waits its turn at the gate, then reads what off wrote.
+    await jest.advanceTimersByTimeAsync(10_000)
+    await describe_(built)
+    answer(built, (frame) => {
+      frame.response.weeklySchedule.channel.weeklyControl = 2
+    })
+    await on
+    expect(flagsWritten(built)).toEqual([2, 1])
+    jest.useRealTimers()
+    await built.session.stop()
+  })
+
+  it('replaces a press still waiting with a newer one for the same channel', async () => {
+    jest.useFakeTimers({ doNotFake: ['nextTick'] })
+    const built = await ready()
+    const off = built.session.publishRecirculationSchedule(DEVICE_ID, false)
+    await describe_(built)
+    const on = built.session.publishRecirculationSchedule(DEVICE_ID, true)
+    const offAgain = built.session.publishRecirculationSchedule(DEVICE_ID, false)
+    answer(built)
+    await off
+    expect(flagsWritten(built)).toEqual([2])
+
+    // The waiting on press was replaced by off again, which finds off
+    // already written and writes nothing. Both callers are settled.
+    await jest.advanceTimersByTimeAsync(10_000)
+    await describe_(built)
+    answer(built, (frame) => {
+      frame.response.weeklySchedule.channel.weeklyControl = 2
+    })
+    await expect(on).resolves.toBeUndefined()
+    await expect(offAgain).resolves.toBeUndefined()
+    expect(flagsWritten(built)).toEqual([2])
+    jest.useRealTimers()
+    await built.session.stop()
+  })
+
+  it('holds the control slot from before the read, so a queued command cannot come between read and write', async () => {
+    jest.useFakeTimers({ doNotFake: ['nextTick'] })
+    const built = await ready()
+    const writing = built.session.publishRecirculationSchedule(DEVICE_ID, false)
+    await describe_(built)
+    // A scene's power command, queued while the schedule is being read.
+    const power = built.session.publishControl(DEVICE_ID, {
+      command: Command.POWER,
+      what: 'a power change',
+      build: (input) => ({
+        topic: input.topics.control,
+        payload: JSON.stringify({ request: { control: { mode: 'power' } } }),
+      }),
+    })
+    // The read takes two seconds, longer than the gap between commands: without
+    // the slot held, the power command would leave in the middle of it.
+    await jest.advanceTimersByTimeAsync(2_000)
+    expect(published(built, topics.control)).toHaveLength(0)
+    answer(built)
+    await writing
+    await jest.advanceTimersByTimeAsync(10_000)
+    await power
+    const order = built.connection.published
+      .filter((entry) => entry.topic === topics.scheduleControl || entry.topic === topics.control)
+      .map((entry) => entry.topic)
+    expect(order).toEqual([topics.scheduleControl, topics.control])
+    jest.useRealTimers()
+    await built.session.stop()
+  })
+
+  it('respects the cloud control lockout, before even describing', async () => {
+    const built = await ready()
+    built.connection.deliverControlFailure(2)
+    const before = built.connection.published.length
+    await expect(built.session.publishRecirculationSchedule(DEVICE_ID, false))
+      .rejects.toThrow(/rate limited/)
+    expect(built.connection.published).toHaveLength(before)
+    await built.session.stop()
+  })
+
+  it('refuses, reading nothing, when the fresh description leaves the channel out', async () => {
+    // Channels kept from earlier descriptions are never removed, so the
+    // check must be made on this answer, not on what is remembered.
+    const built = await ready()
+    const without = structuredClone(npeWeekly) as {
+      response: { channelInfo: { channelList: { channelNumber: number }[] } }
+    }
+    without.response.channelInfo.channelList[0]!.channelNumber = 2
+    const writing = built.session.publishRecirculationSchedule(DEVICE_ID, false)
+    const outcome = expect(writing).rejects.toThrow(/channel 1 not in the fresh description; nothing sent/)
+    await describe_(built, without)
+    await outcome
+    expect(published(built, topics.scheduleRequest)).toHaveLength(0)
+    expect(published(built, topics.scheduleControl)).toHaveLength(0)
+    await built.session.stop()
+  })
+
+  it('does not write when a lockout arrives during the read', async () => {
+    const built = await ready()
+    const writing = built.session.publishRecirculationSchedule(DEVICE_ID, false)
+    const outcome = expect(writing).rejects.toThrow(/rate limited/)
+    await describe_(built)
+    built.connection.deliverControlFailure(2)
+    answer(built)
+    await outcome
+    expect(published(built, topics.scheduleControl)).toHaveLength(0)
+    await built.session.stop()
+  })
+
+  it('ends a press waiting on the read when the session stops', async () => {
+    const built = await ready()
+    const writing = built.session.publishRecirculationSchedule(DEVICE_ID, false)
+    const outcome = expect(writing).rejects.toThrow(/closed during the schedule read; nothing sent/)
+    await describe_(built)
+    await built.session.stop()
+    await outcome
+    expect(published(built, topics.scheduleControl)).toHaveLength(0)
+  })
+
+  it('ends a press waiting on the read when the connection drops', async () => {
+    const built = await ready()
+    const writing = built.session.publishRecirculationSchedule(DEVICE_ID, false)
+    const outcome = expect(writing).rejects.toThrow(/closed during the schedule read/)
+    await describe_(built)
+    built.connection.drop()
+    await outcome
+    await built.session.stop()
+  })
+
+  it('ignores a schedule answer nobody asked for', async () => {
+    const built = await ready()
+    expect(() => answer(built)).not.toThrow()
+    expect(published(built, topics.scheduleControl)).toHaveLength(0)
+    await built.session.stop()
+  })
+
+  it("never takes the app's schedule write for the appliance's schedule answer", async () => {
+    // The app writes to control/weeklyschedule; the answer is res/weeklyschedule.
+    // Read by the last segment alone, the app's write, which is itself a
+    // valid-looking schedule, would satisfy our read and become our write.
+    const built = await ready()
+    const writing = built.session.publishRecirculationSchedule(DEVICE_ID, false)
+    await describe_(built)
+
+    const appsOwnWrite = {
+      clientID: 'NAVILINK-APP',
+      sessionID: echoOfLastRead(built),
+      request: { command: Command.WEEKLY_SCHEDULE_CONTROL, control: { channelNumber: 1, weeklyControl: 1, weeklyScheduleList: [] } },
+    }
+    built.connection.deliver(topics.scheduleControl, appsOwnWrite)
+    await drain()
+    expect(published(built, topics.scheduleControl)).toHaveLength(0)
+
+    answer(built, undefined, `cmd/1/navilink-${MAC}/res/weeklyschedule`)
+    await writing
+    expect(published(built, topics.scheduleControl)).toHaveLength(1)
+    await built.session.stop()
+  })
+
+  describe('on an account with two gateways', () => {
+    const OTHER = 'f6e5d4c3b2a1'
+    const otherId = `${OTHER}:1`
+
+    async function twoGateways(): Promise<Built> {
+      const rest = fakeRest({ devices: [listedDevice(), listedDevice({ macAddress: OTHER, deviceName: 'Garage' })] })
+      const built = await started({
+        rest,
+        devices: [scheduled, { ...scheduled, id: otherId, name: 'Garage' }],
+      })
+      built.connection.deliver(INFO, npeWeekly)
+      built.connection.deliver(`cmd/1/navilink-${OTHER}/res/channelinfo`, npeWeekly)
+      await drain()
+      return built
+    }
+
+    it('attributes the schedule answer by the MAC it names, on the session topic that has none', async () => {
+      const built = await twoGateways()
+      const otherTopics = buildTopics({ ...IDENTITY, macAddress: OTHER })
+      const writing = built.session.publishRecirculationSchedule(otherId, false)
+      await drain()
+      built.connection.deliver(`cmd/1/navilink-${OTHER}/res/channelinfo`, npeWeekly)
+      await drain()
+      answer(built, (frame) => {
+        frame.sessionID = String(published(built, otherTopics.scheduleRequest).at(-1)?.sessionID).slice(0, 10)
+        frame.response.macAddress = OTHER
+      })
+      await writing
+      expect(published(built, otherTopics.scheduleControl)).toHaveLength(1)
+      expect(published(built, topics.scheduleControl)).toHaveLength(0)
+      await built.session.stop()
+    })
+
+    it('subscribes the schedule topics per gateway, so one refusal leaves the other working', async () => {
+      const rest = fakeRest({ devices: [listedDevice(), listedDevice({ macAddress: OTHER, deviceName: 'Garage' })] })
+      const built = await started({
+        rest,
+        devices: [scheduled, { ...scheduled, id: otherId, name: 'Garage' }],
+        onConnection: (connection) => {
+          connection.refuseSubscriptions = [`cmd/1/navilink-${OTHER}/res/weeklyschedule`]
+        },
+      })
+      await drain()
+      expect(built.connection.subscribed).toContain(`cmd/1/navilink-${MAC}/res/weeklyschedule`)
+      await expect(built.session.publishRecirculationSchedule(otherId, false))
+        .rejects.toThrow(/schedule topics unavailable/)
+      expect(built.log.calls.filter((line) => line.startsWith('warn') && line.includes('recirculation schedule unavailable')))
+        .toHaveLength(1)
+      await built.session.stop()
+    })
+
+    it('drops a session-topic frame that names an appliance this plugin does not drive', async () => {
+      const built = await twoGateways()
+      const before = built.observed.length
+      const stranger = structuredClone(channelStatusFrame) as { response: { macAddress: string } }
+      stranger.response.macAddress = '00aa00aa00aa'
+      built.connection.deliver(`cmd/1/${IDENTITY.homeSeq}/${IDENTITY.userSeq}/someone/res/channelstatus`, stranger)
+      await drain()
+      expect(built.observed).toHaveLength(before)
+      await built.session.stop()
+    })
   })
 })

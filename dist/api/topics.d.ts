@@ -87,6 +87,19 @@ export interface GatewayTopics {
      * must not stop the session.
      */
     commandSubscriptions: readonly string[];
+    /** Where a weekly-schedule read goes. */
+    scheduleRequest: string;
+    /** Where a weekly-schedule write goes: the schedule and its enable flag together. */
+    scheduleControl: string;
+    /**
+     * The weekly-schedule answer topics.
+     *
+     * Kept out of {@link subscriptions} and subscribed only when the
+     * recirculation-schedule switch is configured, in a separate, non-fatal
+     * SUBSCRIBE: an account that never asked for this feature must not be put
+     * at risk by it.
+     */
+    scheduleSubscriptions: readonly string[];
     /** The gateway's own last-will topic, announcing an app coming or going. */
     appConnection: string;
 }
@@ -97,7 +110,7 @@ export interface GatewayTopics {
  * here has needed yet, and an unrecognised one should be ignored quietly
  * rather than logged as a fault on every arrival.
  */
-export type FrameKind = 'channelinfo' | 'channelstatus' | 'controlfail' | 'connection' | 'command' | 'other';
+export type FrameKind = 'channelinfo' | 'channelstatus' | 'controlfail' | 'connection' | 'weeklyschedule' | 'command' | 'other';
 /**
  * Whether a status frame is the gateway's answer to some other client: on
  * the gateway prefix, or on another session topic of this account.
@@ -122,7 +135,10 @@ export declare function buildTopics(identity: TopicIdentity): GatewayTopics;
  *
  * But only directly under `res/`. With the gateway's control topics
  * subscribed, other clients' requests arrive too, and a request can end in
- * the same word as an answer. Anything under `control` is a `command`, never
- * an answer.
+ * the same word as an answer. The NaviLink app's `control/weeklyschedule`
+ * write ends in the same word as the `res/weeklyschedule` answer; read by its
+ * last segment alone, the app's write would pass for the appliance's answer,
+ * and could be taken as the schedule a write of ours is built from. Anything
+ * under `control` is a `command`, never an answer.
  */
 export declare function classifyTopic(topic: string): FrameKind;

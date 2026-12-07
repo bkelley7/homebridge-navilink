@@ -33,6 +33,7 @@
  * this plugin sends can be asserted on byte for byte in a test.
  */
 import type { TemperatureScale } from '../utils/temperature';
+import type { ScheduleDay } from './schedule';
 import type { TopicIdentity } from './topics';
 /**
  * Protocol revision sent in every envelope.
@@ -65,6 +66,14 @@ export declare const Command: {
     readonly HEAT_TEMPERATURE: 33554436;
     /** Start or stop the recirculation pump. */
     readonly ON_DEMAND: 33554437;
+    /** Ask for the weekly schedule. Answered on `res/weeklyschedule`. */
+    readonly WEEKLY_SCHEDULE: 16777222;
+    /**
+     * Write the weekly schedule and its enable flag, together.
+     *
+     * There is no flag-only form: see `api/schedule.ts`.
+     */
+    readonly WEEKLY_SCHEDULE_CONTROL: 33554438;
 };
 /**
  * The `control.mode` string that accompanies each write command.
@@ -199,6 +208,39 @@ export declare function heatingSetpointControl(input: ControlInput & {
 /** Start or stop the recirculation pump. */
 export declare function onDemandControl(input: ControlInput & {
     on: boolean;
+}): OutboundFrame;
+/**
+ * Ask one channel for its weekly schedule.
+ *
+ * The same `status` shape as a channel-status request, minus the unit range,
+ * on its own topic. The answer comes back on `res/weeklyschedule`, and has
+ * only been seen on the session topic this request nominates.
+ */
+export declare function weeklyScheduleRequest(input: {
+    context: RequestContext;
+    topics: {
+        scheduleRequest: string;
+    };
+    responseTopic: string;
+    channelNumber: number;
+}): OutboundFrame;
+/**
+ * Switch the recirculation schedule on or off, carrying the schedule as it is.
+ *
+ * `days` must be a schedule just read from this appliance and passed through
+ * `parseWeeklySchedule`, never one built or remembered: this frame replaces
+ * the appliance's whole week. The shape, including no `mode` or `param`, is
+ * what the NaviLink app sends.
+ */
+export declare function weeklyScheduleControl(input: {
+    context: RequestContext;
+    topics: {
+        scheduleControl: string;
+    };
+    responseTopic: string;
+    channelNumber: number;
+    on: boolean;
+    days: readonly ScheduleDay[];
 }): OutboundFrame;
 /**
  * The message the broker publishes if this client disappears.

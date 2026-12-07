@@ -115,6 +115,8 @@ describe('describing an account', () => {
     // The recorded NCB-240E has no outdoor probe. Offering the tile anyway
     // would put a permanent No Response in somebody's Home app.
     expect(found?.capabilities.outdoorSensor).toBe(false)
+    // Nor recirculation at all (onDemandUse 2), so no schedule switch either.
+    expect(found?.capabilities.recirculationSchedule).toBe(false)
     expect(found?.capabilities.heatingSensors).toBe(true)
   })
 

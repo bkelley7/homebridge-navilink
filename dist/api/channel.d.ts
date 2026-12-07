@@ -8,8 +8,11 @@
  *
  * Two frame types carry everything the plugin knows. `channelinfo` is the
  * appliance's description of itself: what family it is, which scale it
- * speaks, what the installer set the setpoint limits to, whether a
- * recirculation pump is fitted. It changes only at commissioning.
+ * speaks, what the installer set the setpoint limits to, how recirculation
+ * is set up. It is settled at commissioning, but not
+ * fixed: an installer or owner can change the recirculation setting at the
+ * heater later, and `onDemandUse` changes with it. So a decision that
+ * replaces something on the appliance asks for it fresh first.
  * `channelstatus` is what it is doing now, and arrives continuously.
  *
  * They must be combined, not read separately: a setpoint from `channelstatus`
@@ -26,6 +29,39 @@ import type { ApplianceFamily, ChannelObservation } from '../types';
 import { type TemperatureScale } from '../utils/temperature';
 /** True for a flag field the appliance set to its "on" value. */
 export declare function isFlagOn(value: unknown): boolean;
+/** True for a flag the appliance set to on or off, rather than `0` (unknown) or absent. */
+export declare function isKnownFlag(value: unknown): boolean;
+/**
+ * `onDemandUse` when recirculation is a pump the appliance runs by itself.
+ *
+ * `onDemandUse` is not a plain flag on an NPE2: `1` is a HotButton, `2` no
+ * recirculation, `3` a pump the heater runs itself, set to Always,
+ * Intelligent or Weekly (see the NPE-240A2 fixtures). That holds for Internal
+ * and External alike (through the heater only, or a loop around the house),
+ * and with or without a separate pump on the PCB, which only
+ * `panelDipSwitchInfo` shows. Only the
+ * pump modes have a weekly schedule to follow, so only they get the schedule
+ * switch. Always, Intelligent and Weekly are indistinguishable in every frame
+ * the cloud sends, so the switch cannot be narrowed further than this.
+ */
+export declare const ON_DEMAND_USE_PUMP = 3;
+/**
+ * The only family the schedule write has been tested on.
+ *
+ * `0x02000006` replaces a whole week. What it does on a combi, or on any
+ * family nobody has sent it to, is unknown, so it is never sent there. Widen
+ * this only with a capture from that family.
+ */
+export declare const SCHEDULE_FAMILIES: ReadonlySet<ApplianceFamily>;
+/** True when the appliance's recirculation is a pump it runs itself (Internal or External). */
+export declare function hasRecirculationPumpMode(description: Readonly<Record<string, unknown>>): boolean;
+/** True for a family the schedule switch may be offered on at all. */
+export declare function isScheduleFamily(description: Readonly<Record<string, unknown>>): boolean;
+/**
+ * True when the schedule switch can write to this channel: a tested family,
+ * with recirculation set to a pump the heater runs itself.
+ */
+export declare function canWriteSchedule(description: Readonly<Record<string, unknown>>): boolean;
 /** The four probes in the water: hot water out and in, heating flow and return. */
 export declare const WATER_PROBES: readonly ["dhwOutlet", "dhwInlet", "heatSupply", "heatReturn"];
 /** @see WATER_PROBES */

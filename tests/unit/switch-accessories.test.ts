@@ -16,6 +16,7 @@ import { FaultAccessory } from '../../src/devices/fault-accessory'
 import { PowerAccessory } from '../../src/devices/power-accessory'
 import { ProbeAccessory } from '../../src/devices/probe-accessory'
 import { RecirculationAccessory } from '../../src/devices/recirculation-accessory'
+import { RecirculationScheduleAccessory } from '../../src/devices/recirculation-schedule-accessory'
 import { SWITCH_SETTLE_MS } from '../../src/settings'
 import { ControlRejectedError } from '../../src/utils'
 import {
@@ -369,6 +370,245 @@ describe('the recirculation switch', () => {
       accessory.stop()
 
       expect(jest.getTimerCount()).toBe(0)
+    })
+  })
+})
+
+describe('the recirculation schedule switch', () => {
+  function build(overrides: Parameters<typeof harness>[0] = {}): {
+    built: Harness
+    accessory: RecirculationScheduleAccessory
+  } {
+    const built = harness({
+      kind: 'recirculationSchedule',
+      displayName: 'Boiler Recirculation Schedule',
+      observation: observation(),
+      ...overrides,
+    })
+    return { built, accessory: new RecirculationScheduleAccessory(initFrom(built)) }
+  }
+
+  function on(built: Harness): FakeCharacteristic {
+    return built.service('Switch').getCharacteristic(characteristics.On)
+  }
+
+  it('reads on while recirculation follows the schedule, as the app shows it', () => {
+    const { built } = build({ observation: observation({ recirculationScheduleOn: true }) })
+    expect(on(built).read()).toBe(true)
+  })
+
+  it('reads off while recirculation runs all the time', () => {
+    const { built } = build({ observation: observation({ recirculationScheduleOn: false }) })
+    expect(on(built).read()).toBe(false)
+  })
+
+  it('switches to always-on', async () => {
+    const { built } = build()
+    await on(built).write(false)
+    await settle()
+    expect(built.control.recirculationSchedule).toEqual([false])
+    expect(built.optimistic).toEqual([{ recirculationScheduleOn: false }])
+    expect(built.log.calls).toContain('info Boiler Recirculation Schedule: RECIRCULATE ALWAYS')
+  })
+
+  it('lets only the newest press settle the tile, when an earlier one finishes after it', async () => {
+    // The session queues presses and the last one wins; the accessory must
+    // not let an earlier press, finishing late, undo the later one's tile.
+    const { built, accessory } = build({ observation: observation({ recirculationScheduleOn: true }) })
+    built.loopback(accessory)
+    const release = built.holdNextControl()
+    const first = on(built).write(false)
+    await settle()
+    await on(built).write(true)
+    await settle()
+    release()
+    await first
+    await settle()
+
+    expect(built.control.recirculationSchedule).toEqual([false, true])
+    expect(built.optimistic).toEqual([{ recirculationScheduleOn: true }])
+    expect(on(built).read()).toBe(true)
+    expect(built.log.calls).not.toContain('info Boiler Recirculation Schedule: RECIRCULATE ALWAYS')
+  })
+
+  it('does not end the newest press when an earlier one fails after it', async () => {
+    const { built, accessory } = build({ observation: observation({ recirculationScheduleOn: false }) })
+    const release = built.holdNextControl()
+    const first = on(built).write(true)
+    await settle()
+    await on(built).write(false)
+    await settle()
+    release(new Error('the appliance is not connected'))
+    await first
+    await settle()
+    expect(built.log.calls.some((line) => line.includes('schedule change failed'))).toBe(true)
+
+    // The newest press still holds: a frame still showing the first press is
+    // not taken as the answer to the second.
+    accessory.applyObservation(observation({ recirculationScheduleOn: true }), 'push')
+    expect(on(built).read()).toBe(false)
+  })
+
+  it('switches back to the schedule', async () => {
+    const { built } = build({ observation: observation({ recirculationScheduleOn: false }) })
+    await on(built).write(true)
+    await settle()
+    expect(built.control.recirculationSchedule).toEqual([true])
+    expect(built.log.calls).toContain('info Boiler Recirculation Schedule: RECIRCULATE ON SCHEDULE')
+  })
+
+  it('sends nothing when it is already in the requested state, since every write rewrites the week', async () => {
+    const { built } = build()
+    await on(built).write(true)
+    await settle()
+    expect(built.control.recirculationSchedule).toEqual([])
+  })
+
+  it('works on a heater the HotButton check reads as having no pump', async () => {
+    // An NPE-240A2 running its own pump: onDemandUse 3 is not a HotButton.
+    const { built } = build({
+      observation: observation({ recirculationEquipped: false, recirculationScheduleOn: true }),
+    })
+    expect(on(built).read()).toBe(true)
+    await on(built).write(false)
+    await settle()
+    expect(built.control.recirculationSchedule).toEqual([false])
+  })
+
+  it('reports No Response on a heater set to None or HotButton, where no schedule applies', () => {
+    const { built } = build({ observation: observation({ recirculationScheduleSupported: false }) })
+    expect(() => on(built).read()).toThrow(FakeHapStatusError)
+  })
+
+  it('sends nothing on a heater set to None or HotButton, and says why once', async () => {
+    const unsupported = observation({ recirculationScheduleSupported: false })
+    const { built, accessory } = build({ observation: unsupported })
+    accessory.applyObservation(unsupported, 'startup')
+    accessory.applyObservation(unsupported, 'push')
+    await expect(on(built).write(false)).rejects.toBeInstanceOf(FakeHapStatusError)
+    expect(built.control.recirculationSchedule).toEqual([])
+    const warned = built.log.calls.filter((line) => line.includes('needs an NPE2 heater with recirculation set to Always'))
+    expect(warned).toHaveLength(1)
+  })
+
+  it('comes back when the heater is set to a pump mode again, and warns afresh if it leaves', () => {
+    const { built, accessory } = build()
+    accessory.applyObservation(observation({ recirculationScheduleSupported: false }), 'push')
+    accessory.applyObservation(observation({ recirculationScheduleOn: false }), 'push')
+    expect(built.service('Switch').lastValue(characteristics.On)).toBe(false)
+    accessory.applyObservation(observation({ recirculationScheduleSupported: false }), 'push')
+    const warned = built.log.calls.filter((line) => line.includes('needs an NPE2 heater with recirculation set to Always'))
+    expect(warned).toHaveLength(2)
+  })
+
+  it('reports No Response when the appliance never reports the schedule flag', () => {
+    const { built } = build({ observation: observation({ recirculationScheduleKnown: false }) })
+    expect(() => on(built).read()).toThrow(FakeHapStatusError)
+  })
+
+  it('refuses a write before the appliance has said anything', async () => {
+    const { built } = build({ observation: undefined })
+    await expect(on(built).write(false)).rejects.toBeInstanceOf(FakeHapStatusError)
+    expect(built.control.recirculationSchedule).toEqual([])
+  })
+
+  it('declines in read-only and springs back', async () => {
+    const { built } = build({ readOnly: true })
+    await on(built).write(false)
+    await settle()
+    expect(built.control.recirculationSchedule).toEqual([])
+    expect(built.service('Switch').lastValue(characteristics.On)).toBe(true)
+    expect(built.log.calls.some((line) => line.includes('readOnly; write ignored'))).toBe(true)
+  })
+
+  it('springs back and says why when the schedule could not be read exactly', async () => {
+    const { built } = build()
+    built.failNextControl(new ControlRejectedError('weekly schedule did not arrive; nothing sent'))
+    await on(built).write(false)
+    await settle()
+    expect(built.service('Switch').lastValue(characteristics.On)).toBe(true)
+    expect(built.optimistic).toEqual([])
+    expect(built.log.calls).toContain(
+      'warn Boiler Recirculation Schedule: schedule change failed: weekly schedule did not arrive; nothing sent',
+    )
+  })
+
+  it('follows a change made in the NaviLink app', () => {
+    const { built, accessory } = build()
+    accessory.applyObservation(observation({ recirculationScheduleOn: false }), 'push')
+    expect(built.service('Switch').lastValue(characteristics.On)).toBe(false)
+  })
+
+  describe('right after a press', () => {
+    beforeEach(() => {
+      jest.useFakeTimers()
+    })
+
+    afterEach(() => {
+      jest.useRealTimers()
+    })
+
+    it('holds while the press waits to be written, and for the full window after the write', async () => {
+      // A press queued behind another, then describing and reading, can be
+      // written well after the tap. The stale frame comes after the write.
+      const { built, accessory } = build({ observation: observation({ recirculationScheduleOn: true }) })
+      built.loopback(accessory)
+      const release = built.holdNextControl()
+      const pressing = on(built).write(false)
+      await settle()
+      const stale = observation({ recirculationScheduleOn: true })
+      built.setObservation(stale)
+      jest.advanceTimersByTime(SWITCH_SETTLE_MS + 2_000)
+      accessory.applyObservation(stale, 'push')
+      expect(on(built).read()).toBe(false)
+      expect(on(built).updates).not.toContain(true)
+
+      release()
+      await pressing
+      await settle()
+      jest.advanceTimersByTime(SWITCH_SETTLE_MS - 1_000)
+      // The appliance's stale frame after the write.
+      built.setObservation(stale)
+      accessory.applyObservation(stale, 'push')
+      expect(on(built).read()).toBe(false)
+      expect(on(built).updates).not.toContain(true)
+
+      // And it still runs out, if nothing agrees.
+      jest.advanceTimersByTime(1_000)
+      expect(on(built).read()).toBe(true)
+    })
+
+    /** Press the tile off, then deliver the frame the appliance sends straight after. */
+    async function pressThenStaleFrame(): Promise<{ built: Harness; accessory: RecirculationScheduleAccessory }> {
+      const { built, accessory } = build({ observation: observation({ recirculationScheduleOn: true }) })
+      built.loopback(accessory)
+      await on(built).write(false)
+      await settle()
+      const stale = observation({ recirculationScheduleOn: true })
+      built.setObservation(stale)
+      accessory.applyObservation(stale, 'push')
+      return { built, accessory }
+    }
+
+    it('holds the tile through a frame still showing the state from before it', async () => {
+      const { built } = await pressThenStaleFrame()
+      expect(on(built).updates).not.toContain(true)
+      expect(on(built).read()).toBe(false)
+    })
+
+    it('ends the hold on the first frame that agrees', async () => {
+      const { built, accessory } = await pressThenStaleFrame()
+      accessory.applyObservation(observation({ recirculationScheduleOn: false }), 'push')
+      expect(built.service('Switch').lastValue(characteristics.On)).toBe(false)
+      accessory.applyObservation(observation({ recirculationScheduleOn: true }), 'push')
+      expect(built.service('Switch').lastValue(characteristics.On)).toBe(true)
+    })
+
+    it('shows what the appliance last said once the window passes without agreement', async () => {
+      const { built } = await pressThenStaleFrame()
+      jest.advanceTimersByTime(SWITCH_SETTLE_MS)
+      expect(built.service('Switch').lastValue(characteristics.On)).toBe(true)
+      expect(on(built).read()).toBe(true)
     })
   })
 })

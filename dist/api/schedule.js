@@ -1,0 +1,170 @@
+"use strict";
+/**
+ * Copyright (c) 2026 tbaur
+ *
+ * Licensed under the Apache License, Version 2.0
+ * See LICENSE file for full license text
+ *
+ * @fileoverview The weekly recirculation schedule, read so it can be written
+ * back unchanged.
+ *
+ * The appliance has one flag, `weeklyControl`, that decides whether the
+ * recirculation pump follows the weekly schedule (`1`) or runs all the time
+ * (`2`). The NaviLink app shows it as a toggle. But the protocol has no
+ * command that sets that flag alone: `0x02000006` carries the flag *and the
+ * whole week's schedule* together. Sniffed from the app on an NPE2.
+ *
+ * So flipping the toggle means reading the schedule, changing nothing in it,
+ * and sending it back with the new flag. Everything here exists to make
+ * "changing nothing" certain. A schedule that does not parse exactly is
+ * rejected, never repaired, because a repaired schedule written back is the
+ * user's schedule silently rewritten.
+ *
+ * The read and the write spell the list differently, and order the days
+ * differently:
+ *
+ * | | Key | Days |
+ * | --- | --- | --- |
+ * | Read answer (`res/weeklyschedule`) | `weeklySchdList`, plus `totalDayCount` | 1..7 |
+ * | Write (`control/weeklyschedule`) | `weeklyScheduleList` | 7..1 |
+ *
+ * Both are accepted on the way in, and the write's spelling and order are what
+ * {@link parseWeeklySchedule} returns, so a frame this plugin sends matches the
+ * app's.
+ *
+ * A key this file does not know is a reason to refuse, not to drop it. A
+ * firmware that adds a field to a slot would otherwise lose it on the way
+ * back, which is the schedule rewritten. Problems name the day, the slot and
+ * the key, never a time: they reach the log, and logs get pasted into issues.
+ */
+Object.defineProperty(exports, "__esModule", { value: true });
+exports.parseWeeklySchedule = parseWeeklySchedule;
+const records_1 = require("../utils/records");
+const DAYS_IN_WEEK = 7;
+/** The keys each level may carry, as recorded on an NPE-240A2 and as the app writes them. */
+const KNOWN_KEYS = {
+    /** `response.weeklySchedule` in a read answer. */
+    wrapper: new Set(['channelNumber', 'channel']),
+    /** The channel: the read answer's, or the write's `request.control`. */
+    channel: new Set(['channelNumber', 'weeklyControl', 'totalDayCount', 'weeklySchdList', 'weeklyScheduleList']),
+    day: new Set(['day', 'schdCnt', 'schdList']),
+    slot: new Set(['num', 'hh', 'mm', 'flag']),
+};
+/** Each key of a record that is not in `known`. */
+function unknownKeys(record, known) {
+    return Object.keys(record).filter((key) => !known.has(key));
+}
+/** A problem line for each key not in `known`. Names the key only, never its value. */
+function reportUnknown(problems, where, record, known) {
+    if (record === undefined) {
+        return;
+    }
+    for (const key of unknownKeys(record, known)) {
+        problems.push(`${where}: unknown key ${JSON.stringify(key)}`);
+    }
+}
+/**
+ * Read a weekly schedule out of a read answer or a write frame.
+ *
+ * Returns `ok: false` with every problem found, rather than the first, so a
+ * log line says everything that was wrong at once. A single problem is enough
+ * to refuse: see the file header.
+ */
+function parseWeeklySchedule(frame) {
+    const root = (0, records_1.asRecord)(frame);
+    const body = (0, records_1.asRecord)(root?.response) ?? (0, records_1.asRecord)((0, records_1.asRecord)(root?.request)?.control) ?? root;
+    // The read answer nests the channel: response.weeklySchedule.channel.
+    const wrapper = (0, records_1.asRecord)(body?.weeklySchedule);
+    const channel = (0, records_1.asRecord)(wrapper?.channel) ?? body;
+    const raw = channel?.weeklySchdList ?? channel?.weeklyScheduleList;
+    if (!Array.isArray(raw)) {
+        return { ok: false, problems: ['no weekly schedule list in the frame'] };
+    }
+    const problems = [];
+    reportUnknown(problems, 'schedule', wrapper, KNOWN_KEYS.wrapper);
+    reportUnknown(problems, 'channel', channel, KNOWN_KEYS.channel);
+    const totalDayCount = channel?.totalDayCount;
+    if (totalDayCount !== undefined && totalDayCount !== raw.length) {
+        problems.push(`totalDayCount ${String(totalDayCount)} but ${raw.length} days listed`);
+    }
+    if (raw.length !== DAYS_IN_WEEK) {
+        problems.push(`expected ${DAYS_IN_WEEK} days, got ${raw.length}`);
+    }
+    const seen = new Set();
+    const days = [];
+    raw.forEach((entry, index) => {
+        const day = (0, records_1.asRecord)(entry);
+        if (day === undefined) {
+            problems.push(`entry ${index}: not an object`);
+            return;
+        }
+        const dayNumber = day.day;
+        if (!isIntegerIn(dayNumber, 1, DAYS_IN_WEEK)) {
+            problems.push(`entry ${index}: day ${JSON.stringify(dayNumber)} is not 1-7`);
+            return;
+        }
+        if (seen.has(dayNumber)) {
+            problems.push(`day ${dayNumber} repeated`);
+            return;
+        }
+        seen.add(dayNumber);
+        reportUnknown(problems, `day ${dayNumber}`, day, KNOWN_KEYS.day);
+        if (!Array.isArray(day.schdList)) {
+            problems.push(`day ${dayNumber}: no slot list`);
+            return;
+        }
+        if (day.schdCnt !== day.schdList.length) {
+            problems.push(`day ${dayNumber}: schdCnt ${JSON.stringify(day.schdCnt)} but ${day.schdList.length} slots`);
+        }
+        const slots = [];
+        day.schdList.forEach((candidate, slotIndex) => {
+            const where = `day ${dayNumber} slot ${slotIndex}`;
+            const slot = (0, records_1.asRecord)(candidate);
+            if (slot === undefined) {
+                problems.push(`${where}: not an object`);
+                return;
+            }
+            const before = problems.length;
+            reportUnknown(problems, where, slot, KNOWN_KEYS.slot);
+            const ranges = [
+                ['num', 1, 99],
+                ['hh', 0, 23],
+                ['mm', 0, 59],
+                ['flag', 1, 2],
+            ];
+            for (const [key, min, max] of ranges) {
+                if (!isIntegerIn(slot[key], min, max)) {
+                    problems.push(`${where}: ${key} missing or out of range`);
+                }
+            }
+            if (problems.length > before) {
+                return;
+            }
+            // Copied field by field, so nothing the appliance added rides along
+            // into a frame we send, and the shape is exactly the app's.
+            slots.push({
+                num: slot.num,
+                hh: slot.hh,
+                mm: slot.mm,
+                flag: slot.flag,
+            });
+        });
+        days.push({ day: dayNumber, schdCnt: day.schdList.length, schdList: slots });
+    });
+    if (problems.length > 0) {
+        return { ok: false, problems };
+    }
+    // Day 7 first, as the app writes it. Whole days move; no slot does.
+    days.sort((a, b) => b.day - a.day);
+    return {
+        ok: true,
+        schedule: {
+            channelNumber: (0, records_1.readInteger)(wrapper?.channelNumber ?? channel?.channelNumber),
+            weeklyControl: (0, records_1.readInteger)(channel?.weeklyControl),
+            days,
+        },
+    };
+}
+function isIntegerIn(value, min, max) {
+    return typeof value === 'number' && Number.isInteger(value) && value >= min && value <= max;
+}

@@ -15,4 +15,5 @@ export * from './power-accessory';
 export * from './press-hold';
 export * from './probe-accessory';
 export * from './recirculation-accessory';
+export * from './recirculation-schedule-accessory';
 export * from './thermostat-accessory';

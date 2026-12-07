@@ -373,6 +373,8 @@ class NaviLinkPlatform {
                 return new devices_1.PowerAccessory(init);
             case 'recirculation':
                 return new devices_1.RecirculationAccessory(init);
+            case 'recirculationSchedule':
+                return new devices_1.RecirculationScheduleAccessory(init);
             case 'fault':
                 return new devices_1.FaultAccessory(init);
             default:
@@ -633,6 +635,19 @@ class NaviLinkPlatform {
                     what: 'a recirculation command',
                     build: (input) => (0, protocol_1.onDemandControl)({ ...input, on }),
                 });
+            },
+            // Not through `send`: this is a read followed by a write built from what
+            // the read returned, so the session owns the whole sequence. The same
+            // two gates apply.
+            setRecirculationSchedule: async (on) => {
+                if (this.options.readOnly) {
+                    throw new utils_1.ControlRejectedError('readOnly; a recirculation schedule change not sent');
+                }
+                const session = this.session;
+                if (session === undefined) {
+                    throw new utils_1.ControlRejectedError('session not running');
+                }
+                await session.publishRecirculationSchedule(deviceId, on);
             },
         };
     }

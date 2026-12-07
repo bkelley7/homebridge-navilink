@@ -20,11 +20,14 @@ export interface PluginLogger {
  *
  * `dhw` and `heating` are the two thermostats, which are the point of the
  * plugin. `power` is the appliance's own power state. `recirculation` triggers
- * the on-demand hot-water pump on units that have one. `fault` is a contact
+ * the on-demand hot-water pump on units that have one. `recirculationSchedule`
+ * decides whether a self-running recirculation pump follows its weekly
+ * schedule or runs all the time, as the NaviLink app's schedule toggle does.
+ * `fault` is a contact
  * sensor that opens on an error code. The rest are read-only temperature
  * probes, each of which exists only when the appliance actually reports it.
  */
-export declare const ACCESSORY_KINDS: readonly ["dhw", "heating", "power", "recirculation", "fault", "outdoor", "dhwOutlet", "dhwInlet", "heatSupply", "heatReturn"];
+export declare const ACCESSORY_KINDS: readonly ["dhw", "heating", "power", "recirculation", "recirculationSchedule", "fault", "outdoor", "dhwOutlet", "dhwInlet", "heatSupply", "heatReturn"];
 /** @see ACCESSORY_KINDS */
 export type AccessoryKind = (typeof ACCESSORY_KINDS)[number];
 /** Narrow an unknown value to an {@link AccessoryKind}. */
@@ -64,6 +67,11 @@ export interface NaviLinkDeviceConfig {
     heating?: boolean;
     power?: boolean;
     recirculation?: boolean;
+    /**
+     * Expose the recirculation schedule toggle: on follows the weekly schedule,
+     * off recirculates all the time. The schedule itself is never edited.
+     */
+    recirculationSchedule?: boolean;
     fault?: boolean;
     /** Expose the hot water inlet and outlet probes. */
     dhwSensors?: boolean;
@@ -160,6 +168,7 @@ export interface ResolvedDevice {
     heating: boolean;
     power: boolean;
     recirculation: boolean;
+    recirculationSchedule: boolean;
     fault: boolean;
     dhwSensors: boolean;
     heatingSensors: boolean;
@@ -273,6 +282,21 @@ export interface ChannelObservation {
     recirculationEquipped: boolean;
     /** True when recirculation is running now. */
     recirculationOn: boolean;
+    /**
+     * True when recirculation follows the weekly schedule; false when it runs
+     * all the time. From `weeklyControl`. Meaningless unless
+     * {@link recirculationScheduleKnown} and {@link recirculationScheduleSupported}.
+     */
+    recirculationScheduleOn: boolean;
+    /** True when the appliance reported `weeklyControl` as on or off. */
+    recirculationScheduleKnown: boolean;
+    /**
+     * True when recirculation is a self-running pump (`onDemandUse: 3`),
+     * internal or external, which is the only kind with a schedule to follow.
+     * False for None and for HotButton. Cannot distinguish the heater's Always,
+     * Intelligent and Weekly settings: no frame does.
+     */
+    recirculationScheduleSupported: boolean;
     readings: UnitReadings;
     /** When this observation was decoded, for staleness checks. */
     observedAt: number;
@@ -380,6 +404,8 @@ export interface DiscoveredDevice {
         dhw: boolean;
         heating: boolean;
         recirculation: boolean;
+        /** Recirculation is a self-running pump, so the schedule switch applies. */
+        recirculationSchedule: boolean;
         /**
          * The family is not known to be a water heater, so flow and return are
          * read. Looser than `heating`, which also needs a commissioned loop.

@@ -229,6 +229,33 @@ describe('readContextObservation', () => {
     )
   })
 
+  it('still reads an observation saved before the schedule switch existed, with the schedule unknown', () => {
+    // An observation saved by 1.2.5 has no schedule fields. The rest of it is
+    // still a good reading to answer with after the upgrade.
+    const {
+      recirculationScheduleOn: _on,
+      recirculationScheduleKnown: _known,
+      recirculationScheduleSupported: _supported,
+      ...older
+    } = observation({ dhwOutlet: 113 })
+    const read = readContextObservation(fromDisk(older))
+    expect(read?.dhwOutlet).toBe(113)
+    expect(read?.recirculationScheduleKnown).toBe(false)
+    expect(read?.recirculationScheduleSupported).toBe(false)
+  })
+
+  it('round-trips the schedule fields', () => {
+    const saved = observation({
+      recirculationScheduleOn: false,
+      recirculationScheduleKnown: true,
+      recirculationScheduleSupported: true,
+    })
+    const read = readContextObservation(fromDisk(saved))
+    expect(read?.recirculationScheduleOn).toBe(false)
+    expect(read?.recirculationScheduleKnown).toBe(true)
+    expect(read?.recirculationScheduleSupported).toBe(true)
+  })
+
   it('finds nothing in a context written before observations were saved', () => {
     expect(readContextObservation({ kind: 'dhw', deviceId: DEVICE_ID })).toBeUndefined()
     expect(readContextObservation(undefined)).toBeUndefined()

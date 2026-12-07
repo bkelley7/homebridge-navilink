@@ -292,6 +292,7 @@ function validateDevice(input) {
         heating: device.heating === true,
         power: device.power === true,
         recirculation: device.recirculation === true,
+        recirculationSchedule: device.recirculationSchedule === true,
         fault: device.fault === true,
         // `temperatureSensors` used to switch all four probes at once. An entry
         // that still has it keeps what it had for any pair whose own key is
@@ -408,6 +409,13 @@ function resolveAccessories(devices, warnings, accessoryPrefix = '') {
                 kind: 'recirculation',
                 deviceId: device.id,
                 name: nameOf(device, 'Recirculation'),
+            });
+        }
+        if (device.recirculationSchedule) {
+            accessories.push({
+                kind: 'recirculationSchedule',
+                deviceId: device.id,
+                name: nameOf(device, 'Recirculation Schedule'),
             });
         }
         if (device.fault) {

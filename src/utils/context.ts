@@ -80,6 +80,7 @@ export function readContextObservation(value: unknown): ChannelObservation | und
     scale,
     unitCount,
     ...flags,
+    ...readScheduleFlags(saved),
     readings,
     observedAt,
   }
@@ -125,6 +126,28 @@ function readFlags(saved: Readonly<Record<string, unknown>>): Pick<
     return undefined
   }
   return { power, heating, heatingActive, heatingSupported, recirculationEquipped, recirculationOn }
+}
+
+/**
+ * The recirculation-schedule fields of a saved observation.
+ *
+ * Read separately from {@link readFlags} and never a reason to reject the
+ * observation: one saved by a version without the schedule switch has none
+ * of them, and the rest of it is still a good reading to answer with after a
+ * restart. Missing means unknown, which the schedule switch answers with No
+ * Response until the first live frame.
+ */
+function readScheduleFlags(saved: Readonly<Record<string, unknown>>): Pick<
+  ChannelObservation,
+  'recirculationScheduleOn' | 'recirculationScheduleKnown' | 'recirculationScheduleSupported'
+> {
+  const { recirculationScheduleOn, recirculationScheduleKnown, recirculationScheduleSupported } = saved
+  const complete = typeof recirculationScheduleOn === 'boolean'
+    && typeof recirculationScheduleKnown === 'boolean'
+    && typeof recirculationScheduleSupported === 'boolean'
+  return complete
+    ? { recirculationScheduleOn, recirculationScheduleKnown, recirculationScheduleSupported }
+    : { recirculationScheduleOn: false, recirculationScheduleKnown: false, recirculationScheduleSupported: false }
 }
 
 function readFamily(value: unknown): ApplianceFamily | undefined {
