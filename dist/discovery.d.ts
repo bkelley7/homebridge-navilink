@@ -20,7 +20,7 @@
  *
  * Two views of the same round trip. {@link NaviLinkDiscovery.discover}
  * returns capabilities, which is what the settings page needs to offer a
- * recirculation switch only where a pump is fitted.
+ * recirculation switch only where HotButton recirculation is set.
  * {@link NaviLinkDiscovery.capture} returns the raw frames, which is what a
  * fixture and a bug report need. They are one class because they are one
  * conversation with the cloud, and keeping them apart would mean two
