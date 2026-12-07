@@ -22,8 +22,13 @@
  * Both are subscribed. Measured against an NCB-240E: the answers arrived on
  * the gateway prefix, not the session prefix. Relying on the session prefix
  * alone would produce a plugin that connects cleanly, subscribes successfully
- * and then waits forever. So both are taken, and a frame is matched on its
+ * and then waits forever. So both are taken, and an answer is matched on its
  * last path segment, not on an exact topic.
+ *
+ * An NPE-240A2's gateway is the opposite case: its answers go only to the
+ * client that asked, so a change made in the NaviLink app never arrives here
+ * as an answer at all. The app's *command* does, on the gateway prefix, which
+ * is what {@link GatewayTopics.commandSubscriptions} is for.
  */
 
 /** Everything needed to address one gateway. */
@@ -48,8 +53,42 @@ export interface GatewayTopics {
   statusRequest: string
   /** Where a control command goes. */
   control: string
+  /**
+   * The status answer on the gateway prefix, as opposed to this session's
+   * own topic. A frame here after the app's command shows the gateway
+   * answers every client, so the session need not ask itself.
+   */
+  prefixStatus: string
+  /** This session's own status answer topic. */
+  sessionStatus: string
+  /**
+   * The start of every session topic on this account,
+   * `cmd/{deviceType}/{homeSeq}/{userSeq}/`. A status answer under it on any
+   * client's topic but this one's is the gateway answering someone else.
+   */
+  accountSessions: string
+  /**
+   * Every status answer the gateway sends any client signed in to this
+   * account, the NaviLink app included. On a gateway that answers only the
+   * client that asked, this is how the app's answers reach the plugin without
+   * asking itself. Subscribed separately, like
+   * {@link commandSubscriptions}, because a policy that refused it must not
+   * stop the session. Status only: another client's `controlfail` is about
+   * its command, not this plugin's.
+   */
+  accountStatusSubscriptions: readonly string[]
   /** Everything to subscribe to, in one list. */
   subscriptions: readonly string[]
+  /**
+   * Every command any client sends this gateway, the NaviLink app included.
+   *
+   * Watched so a change made in the app reaches HomeKit promptly on gateways
+   * that answer only the client that asked; see {@link classifyTopic} and
+   * `docs/PROTOCOL.md`. Kept out of {@link subscriptions} and subscribed
+   * separately, because it is an improvement, and a policy that refused it
+   * must not stop the session.
+   */
+  commandSubscriptions: readonly string[]
   /** The gateway's own last-will topic, announcing an app coming or going. */
   appConnection: string
 }
@@ -61,11 +100,42 @@ export interface GatewayTopics {
  * here has needed yet, and an unrecognised one should be ignored quietly
  * rather than logged as a fault on every arrival.
  */
-export type FrameKind = 'channelinfo' | 'channelstatus' | 'controlfail' | 'connection' | 'other'
+export type FrameKind =
+  | 'channelinfo'
+  | 'channelstatus'
+  | 'controlfail'
+  | 'connection'
+  | 'command'
+  | 'other'
 
 /** Build the gateway prefix. */
 function gatewayPrefix(identity: TopicIdentity): string {
   return `cmd/${identity.deviceType}/navilink-${identity.macAddress}/`
+}
+
+/** The part of every session prefix this account's clients share. */
+function accountSessionsPrefix(identity: TopicIdentity): string {
+  return `cmd/${identity.deviceType}/${identity.homeSeq}/${identity.userSeq}/`
+}
+
+/**
+ * Whether a status frame is the gateway's answer to some other client: on
+ * the gateway prefix, or on another session topic of this account.
+ *
+ * Either one shows the gateway has already sent the state after a change, so
+ * the session need not ask for it. This session's own topic does not count:
+ * an answer to its own request says nothing about what anyone else was sent.
+ */
+export function isAnswerToAnotherClient(topics: GatewayTopics, topic: string): boolean {
+  if (topic === topics.prefixStatus) {
+    return true
+  }
+  if (topic === topics.sessionStatus || !topic.startsWith(topics.accountSessions)) {
+    return false
+  }
+  // {clientId}/res/channelstatus, and nothing deeper.
+  const rest = topic.slice(topics.accountSessions.length).split('/')
+  return rest.length === 3 && rest[0] !== '' && rest[1] === 'res' && rest[2] === 'channelstatus'
 }
 
 /** Build the session prefix. */
@@ -86,6 +156,15 @@ export function buildTopics(identity: TopicIdentity): GatewayTopics {
     start: `${gateway}status/start`,
     statusRequest: `${gateway}status/channelstatus`,
     control: `${gateway}control`,
+    prefixStatus: `${gateway}res/channelstatus`,
+    sessionStatus: `${session}channelstatus`,
+    accountSessions: accountSessionsPrefix(identity),
+    accountStatusSubscriptions: [`${accountSessionsPrefix(identity)}+/res/channelstatus`],
+    // Both filters. By the MQTT spec `control/#` also matches `control`
+    // itself, but on the NaviLink broker it does not: an NPE-240A2's app
+    // published power commands to `control` and a `control/#` subscriber never
+    // saw them, while `control/weeklyschedule` arrived.
+    commandSubscriptions: [`${gateway}control`, `${gateway}control/#`],
     subscriptions: [
       // The gateway prefix first, because that is where answers actually
       // arrive, and because it is the path a change made elsewhere reaches us
@@ -104,24 +183,39 @@ export function buildTopics(identity: TopicIdentity): GatewayTopics {
   }
 }
 
+/** The frame kinds that only ever arrive as an answer, under `res/`. */
+const ANSWER_KINDS: ReadonlySet<FrameKind> = new Set<FrameKind>([
+  'channelinfo',
+  'channelstatus',
+  'controlfail',
+])
+
 /**
- * Classify an inbound topic by its last segment.
+ * Classify an inbound topic.
  *
- * Deliberately not an exact match against the subscribed list. The two
- * prefixes produce two topics per frame kind, a gateway can answer on either,
- * and matching exactly would mean a frame arriving on the unexpected prefix is
- * silently dropped. That looks exactly like an appliance that has stopped
- * reporting.
+ * An answer is matched on its last segment, and deliberately not against the
+ * subscribed list. The two prefixes produce two topics per frame kind, a
+ * gateway can answer on either, and matching exactly would mean a frame
+ * arriving on the unexpected prefix is silently dropped. That looks exactly
+ * like an appliance that has stopped reporting.
+ *
+ * But only directly under `res/`. With the gateway's control topics
+ * subscribed, other clients' requests arrive too, and a request can end in
+ * the same word as an answer. Anything under `control` is a `command`, never
+ * an answer.
  */
 export function classifyTopic(topic: string): FrameKind {
-  const last = topic.slice(topic.lastIndexOf('/') + 1)
-  switch (last) {
-    case 'channelinfo':
-    case 'channelstatus':
-    case 'controlfail':
-    case 'connection':
-      return last
-    default:
-      return 'other'
+  const segments = topic.split('/')
+  const last = segments[segments.length - 1] ?? ''
+  if (last === 'connection' && !segments.includes('res')) {
+    return 'connection'
   }
+  if (segments[segments.length - 2] === 'res') {
+    return ANSWER_KINDS.has(last as FrameKind) ? last as FrameKind : 'other'
+  }
+  const control = segments.indexOf('control')
+  if (control !== -1 && control >= segments.length - 2 && !segments.includes('res')) {
+    return 'command'
+  }
+  return 'other'
 }

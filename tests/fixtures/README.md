@@ -13,6 +13,8 @@ Recorded responses from real installations, with every identifying value replace
 | `npe-240a2.channelinfo.<setting>.json` | An NPE-240A2 tankless water heater (family NPE2, `unitType: 11`, gateway `deviceType: 2`) with a recirculation pump, one capture per recirculation setting on the heater: `none`, `internal-always`, `internal-intelligent`, `internal-weekly`, `external-always`, `external-intelligent`, `external-weekly`, `external-hotbutton` |
 | `npe-240a2.channelstatus.external-weekly.json` | The same appliance set to External with Weekly, idle, with the NaviLink app's schedule toggle on (`weeklyControl: 1`) |
 | `npe-240a2.channelstatus.external-weekly-schedule-off.json` | The same setting with the app's schedule toggle off (`weeklyControl: 2`), recorded a few minutes after the file above, in the same session |
+| `npe-240a2.app-change.json` | Not frames but a log of them: what four listeners on an NPE-240A2's gateway received while the NaviLink app was opened and used to change power, setpoint and the schedule toggle. Topics, `clientID`, command, mode, and the few status fields that show the change; times are seconds from the start |
+| `npe-240a2.app-change-announce.json` | The same, for a setpoint change made after the first listener announced `app-connection` status 1 |
 
 The NCB-240E is worth describing, because several of its readings are only meaningful in context. It has **no recirculation pump** (`onDemandUse` and `recirculationUse` both read `2`) and **no outdoor sensor** (`outdoorTemperature` reads `0`), which is what makes it the right fixture for testing that absent hardware is detected rather than reported as zero. It reports in **Fahrenheit** (`temperatureType: 2`), which is the harder of the two scales to convert for HomeKit.
 
@@ -32,6 +34,7 @@ Every fixture uses the same substitutions, which are the ones the documentation 
 | Device name | `Zone One` |
 | Email address | `someone@example.com` |
 | `sessionID` | A synthetic value from `1700000000`, in the same shape as recorded |
+| Another client's `clientID` (a UUID) | `navilink-app-client`, or `listener-a` to `listener-d` for the recording's own listeners: not hex, so no part of one can pass for a MAC |
 
 `sessionID` is the request time the gateway echoes back, so a real one says when the capture was taken, to the second. Keep its shape when replacing it: the gateway truncates it from milliseconds to seconds (see `docs/PROTOCOL.md`), which is why the NPE-240A2 files carry ten digits. `pseudonymise.js` does not rewrite it, because it is not a fixed value a map can name; replace it by hand.
 

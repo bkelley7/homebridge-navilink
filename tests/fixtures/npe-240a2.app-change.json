@@ -1,0 +1,499 @@
+{
+  "announce": false,
+  "listeners": [
+    {
+      "name": "A",
+      "what": "everything",
+      "clientID": "listener-a",
+      "filters": [
+        "cmd/2/navilink-a1b2c3d4e5f6/#",
+        "evt/2/navilink-a1b2c3d4e5f6/#",
+        "cmd/2/200000/100000/listener-a/res/#"
+      ],
+      "granted": [
+        "cmd/2/navilink-a1b2c3d4e5f6/#",
+        "evt/2/navilink-a1b2c3d4e5f6/#",
+        "cmd/2/200000/100000/listener-a/res/#"
+      ]
+    },
+    {
+      "name": "B",
+      "what": "control",
+      "clientID": "listener-b",
+      "filters": [
+        "cmd/2/navilink-a1b2c3d4e5f6/control"
+      ],
+      "granted": [
+        "cmd/2/navilink-a1b2c3d4e5f6/control"
+      ]
+    },
+    {
+      "name": "C",
+      "what": "control/#",
+      "clientID": "listener-c",
+      "filters": [
+        "cmd/2/navilink-a1b2c3d4e5f6/control/#"
+      ],
+      "granted": [
+        "cmd/2/navilink-a1b2c3d4e5f6/control/#"
+      ]
+    },
+    {
+      "name": "D",
+      "what": "sessions",
+      "clientID": "listener-d",
+      "filters": [
+        "cmd/2/200000/100000/+/res/#"
+      ],
+      "granted": [
+        "cmd/2/200000/100000/+/res/#"
+      ]
+    }
+  ],
+  "frames": [
+    {
+      "t": 7.7,
+      "listeners": [
+        "A"
+      ],
+      "topic": "cmd/2/navilink-a1b2c3d4e5f6/status/start",
+      "clientID": "navilink-app-client",
+      "command": "0x01000001"
+    },
+    {
+      "t": 9.1,
+      "listeners": [
+        "D"
+      ],
+      "topic": "cmd/2/200000/100000/navilink-app-client/res/channelinfo",
+      "clientID": "navilink-a1b2c3d4e5f6"
+    },
+    {
+      "t": 9.2,
+      "listeners": [
+        "A"
+      ],
+      "topic": "cmd/2/navilink-a1b2c3d4e5f6/status/weeklyschedule",
+      "clientID": "navilink-app-client",
+      "command": "0x01000006"
+    },
+    {
+      "t": 11.1,
+      "listeners": [
+        "D"
+      ],
+      "topic": "cmd/2/200000/100000/navilink-app-client/res/weeklyschedule",
+      "clientID": "navilink-a1b2c3d4e5f6"
+    },
+    {
+      "t": 11.2,
+      "listeners": [
+        "A"
+      ],
+      "topic": "cmd/2/navilink-a1b2c3d4e5f6/status/channelstatus",
+      "clientID": "navilink-app-client",
+      "command": "0x01000004"
+    },
+    {
+      "t": 13.3,
+      "listeners": [
+        "D"
+      ],
+      "topic": "cmd/2/200000/100000/navilink-app-client/res/channelstatus",
+      "clientID": "navilink-a1b2c3d4e5f6",
+      "status": {
+        "powerStatus": 1,
+        "DHWSettingTemp": 120,
+        "weeklyControl": 1
+      }
+    },
+    {
+      "t": 17.1,
+      "listeners": [
+        "A",
+        "B"
+      ],
+      "topic": "cmd/2/navilink-a1b2c3d4e5f6/control",
+      "clientID": "navilink-app-client",
+      "command": "0x02000001",
+      "mode": "power",
+      "param": [
+        2
+      ]
+    },
+    {
+      "t": 21.1,
+      "listeners": [
+        "D"
+      ],
+      "topic": "cmd/2/200000/100000/navilink-app-client/res/channelstatus",
+      "clientID": "navilink-a1b2c3d4e5f6",
+      "status": {
+        "powerStatus": 2,
+        "DHWSettingTemp": 120,
+        "weeklyControl": 1
+      }
+    },
+    {
+      "t": 23.4,
+      "listeners": [
+        "A"
+      ],
+      "topic": "cmd/2/navilink-a1b2c3d4e5f6/status/channelstatus",
+      "clientID": "navilink-app-client",
+      "command": "0x01000004"
+    },
+    {
+      "t": 25.2,
+      "listeners": [
+        "D"
+      ],
+      "topic": "cmd/2/200000/100000/navilink-app-client/res/channelstatus",
+      "clientID": "navilink-a1b2c3d4e5f6",
+      "status": {
+        "powerStatus": 2,
+        "DHWSettingTemp": 120,
+        "weeklyControl": 1
+      }
+    },
+    {
+      "t": 29.5,
+      "listeners": [
+        "A",
+        "B"
+      ],
+      "topic": "cmd/2/navilink-a1b2c3d4e5f6/control",
+      "clientID": "navilink-app-client",
+      "command": "0x02000001",
+      "mode": "power",
+      "param": [
+        1
+      ]
+    },
+    {
+      "t": 33.3,
+      "listeners": [
+        "D"
+      ],
+      "topic": "cmd/2/200000/100000/navilink-app-client/res/channelstatus",
+      "clientID": "navilink-a1b2c3d4e5f6",
+      "status": {
+        "powerStatus": 1,
+        "DHWSettingTemp": 120,
+        "weeklyControl": 1
+      }
+    },
+    {
+      "t": 43.4,
+      "listeners": [
+        "A"
+      ],
+      "topic": "cmd/2/navilink-a1b2c3d4e5f6/status/channelstatus",
+      "clientID": "navilink-app-client",
+      "command": "0x01000004"
+    },
+    {
+      "t": 45.3,
+      "listeners": [
+        "D"
+      ],
+      "topic": "cmd/2/200000/100000/navilink-app-client/res/channelstatus",
+      "clientID": "navilink-a1b2c3d4e5f6",
+      "status": {
+        "powerStatus": 1,
+        "DHWSettingTemp": 120,
+        "weeklyControl": 1
+      }
+    },
+    {
+      "t": 49.8,
+      "listeners": [
+        "A",
+        "B"
+      ],
+      "topic": "cmd/2/navilink-a1b2c3d4e5f6/control",
+      "clientID": "navilink-app-client",
+      "command": "0x02000003",
+      "mode": "DHWTemperature",
+      "param": [
+        121
+      ]
+    },
+    {
+      "t": 52.4,
+      "listeners": [
+        "D"
+      ],
+      "topic": "cmd/2/200000/100000/navilink-app-client/res/channelstatus",
+      "clientID": "navilink-a1b2c3d4e5f6",
+      "status": {
+        "powerStatus": 1,
+        "DHWSettingTemp": 121,
+        "weeklyControl": 1
+      }
+    },
+    {
+      "t": 63.4,
+      "listeners": [
+        "A"
+      ],
+      "topic": "cmd/2/navilink-a1b2c3d4e5f6/status/channelstatus",
+      "clientID": "navilink-app-client",
+      "command": "0x01000004"
+    },
+    {
+      "t": 65.6,
+      "listeners": [
+        "D"
+      ],
+      "topic": "cmd/2/200000/100000/navilink-app-client/res/channelstatus",
+      "clientID": "navilink-a1b2c3d4e5f6",
+      "status": {
+        "powerStatus": 1,
+        "DHWSettingTemp": 121,
+        "weeklyControl": 1
+      }
+    },
+    {
+      "t": 68,
+      "listeners": [
+        "A",
+        "B"
+      ],
+      "topic": "cmd/2/navilink-a1b2c3d4e5f6/control",
+      "clientID": "navilink-app-client",
+      "command": "0x02000003",
+      "mode": "DHWTemperature",
+      "param": [
+        120
+      ]
+    },
+    {
+      "t": 70.6,
+      "listeners": [
+        "D"
+      ],
+      "topic": "cmd/2/200000/100000/navilink-app-client/res/channelstatus",
+      "clientID": "navilink-a1b2c3d4e5f6",
+      "status": {
+        "powerStatus": 1,
+        "DHWSettingTemp": 120,
+        "weeklyControl": 1
+      }
+    },
+    {
+      "t": 85.3,
+      "listeners": [
+        "A"
+      ],
+      "topic": "cmd/2/navilink-a1b2c3d4e5f6/status/channelstatus",
+      "clientID": "navilink-app-client",
+      "command": "0x01000004"
+    },
+    {
+      "t": 86.7,
+      "listeners": [
+        "D"
+      ],
+      "topic": "cmd/2/200000/100000/navilink-app-client/res/channelstatus",
+      "clientID": "navilink-a1b2c3d4e5f6",
+      "status": {
+        "powerStatus": 1,
+        "DHWSettingTemp": 120,
+        "weeklyControl": 1
+      }
+    },
+    {
+      "t": 89.9,
+      "listeners": [
+        "A",
+        "C"
+      ],
+      "topic": "cmd/2/navilink-a1b2c3d4e5f6/control/weeklyschedule",
+      "clientID": "navilink-app-client",
+      "command": "0x02000006",
+      "weeklyControl": 2
+    },
+    {
+      "t": 91.7,
+      "listeners": [
+        "D"
+      ],
+      "topic": "cmd/2/200000/100000/navilink-app-client/res/weeklyschedule",
+      "clientID": "navilink-a1b2c3d4e5f6"
+    },
+    {
+      "t": 103.4,
+      "listeners": [
+        "A"
+      ],
+      "topic": "cmd/2/navilink-a1b2c3d4e5f6/status/channelstatus",
+      "clientID": "navilink-app-client",
+      "command": "0x01000004"
+    },
+    {
+      "t": 104.8,
+      "listeners": [
+        "D"
+      ],
+      "topic": "cmd/2/200000/100000/navilink-app-client/res/channelstatus",
+      "clientID": "navilink-a1b2c3d4e5f6",
+      "status": {
+        "powerStatus": 1,
+        "DHWSettingTemp": 120,
+        "weeklyControl": 2
+      }
+    },
+    {
+      "t": 107.6,
+      "listeners": [
+        "A",
+        "C"
+      ],
+      "topic": "cmd/2/navilink-a1b2c3d4e5f6/control/weeklyschedule",
+      "clientID": "navilink-app-client",
+      "command": "0x02000006",
+      "weeklyControl": 1
+    },
+    {
+      "t": 108.9,
+      "listeners": [
+        "D"
+      ],
+      "topic": "cmd/2/200000/100000/navilink-app-client/res/weeklyschedule",
+      "clientID": "navilink-a1b2c3d4e5f6"
+    },
+    {
+      "t": 123.4,
+      "listeners": [
+        "A"
+      ],
+      "topic": "cmd/2/navilink-a1b2c3d4e5f6/status/channelstatus",
+      "clientID": "navilink-app-client",
+      "command": "0x01000004"
+    },
+    {
+      "t": 125.1,
+      "listeners": [
+        "D"
+      ],
+      "topic": "cmd/2/200000/100000/navilink-app-client/res/channelstatus",
+      "clientID": "navilink-a1b2c3d4e5f6",
+      "status": {
+        "powerStatus": 1,
+        "DHWSettingTemp": 120,
+        "weeklyControl": 1
+      }
+    },
+    {
+      "t": 143.4,
+      "listeners": [
+        "A"
+      ],
+      "topic": "cmd/2/navilink-a1b2c3d4e5f6/status/channelstatus",
+      "clientID": "navilink-app-client",
+      "command": "0x01000004"
+    },
+    {
+      "t": 145.1,
+      "listeners": [
+        "D"
+      ],
+      "topic": "cmd/2/200000/100000/navilink-app-client/res/channelstatus",
+      "clientID": "navilink-a1b2c3d4e5f6",
+      "status": {
+        "powerStatus": 1,
+        "DHWSettingTemp": 120,
+        "weeklyControl": 1
+      }
+    },
+    {
+      "t": 163.5,
+      "listeners": [
+        "A"
+      ],
+      "topic": "cmd/2/navilink-a1b2c3d4e5f6/status/channelstatus",
+      "clientID": "navilink-app-client",
+      "command": "0x01000004"
+    },
+    {
+      "t": 165.2,
+      "listeners": [
+        "D"
+      ],
+      "topic": "cmd/2/200000/100000/navilink-app-client/res/channelstatus",
+      "clientID": "navilink-a1b2c3d4e5f6",
+      "status": {
+        "powerStatus": 1,
+        "DHWSettingTemp": 120,
+        "weeklyControl": 1
+      }
+    },
+    {
+      "t": 183.4,
+      "listeners": [
+        "A"
+      ],
+      "topic": "cmd/2/navilink-a1b2c3d4e5f6/status/channelstatus",
+      "clientID": "navilink-app-client",
+      "command": "0x01000004"
+    },
+    {
+      "t": 185.3,
+      "listeners": [
+        "D"
+      ],
+      "topic": "cmd/2/200000/100000/navilink-app-client/res/channelstatus",
+      "clientID": "navilink-a1b2c3d4e5f6",
+      "status": {
+        "powerStatus": 1,
+        "DHWSettingTemp": 120,
+        "weeklyControl": 1
+      }
+    },
+    {
+      "t": 203.4,
+      "listeners": [
+        "A"
+      ],
+      "topic": "cmd/2/navilink-a1b2c3d4e5f6/status/channelstatus",
+      "clientID": "navilink-app-client",
+      "command": "0x01000004"
+    },
+    {
+      "t": 205.3,
+      "listeners": [
+        "D"
+      ],
+      "topic": "cmd/2/200000/100000/navilink-app-client/res/channelstatus",
+      "clientID": "navilink-a1b2c3d4e5f6",
+      "status": {
+        "powerStatus": 1,
+        "DHWSettingTemp": 120,
+        "weeklyControl": 1
+      }
+    },
+    {
+      "t": 223.4,
+      "listeners": [
+        "A"
+      ],
+      "topic": "cmd/2/navilink-a1b2c3d4e5f6/status/channelstatus",
+      "clientID": "navilink-app-client",
+      "command": "0x01000004"
+    },
+    {
+      "t": 225.4,
+      "listeners": [
+        "D"
+      ],
+      "topic": "cmd/2/200000/100000/navilink-app-client/res/channelstatus",
+      "clientID": "navilink-a1b2c3d4e5f6",
+      "status": {
+        "powerStatus": 1,
+        "DHWSettingTemp": 120,
+        "weeklyControl": 1
+      }
+    }
+  ]
+}

@@ -20,7 +20,7 @@ Scheduling, weekly programmes and commissioning stay in the NaviLink app, which 
 - **Recirculation switch:** starts the on-demand pump, so hot water reaches the tap without running it first. Only offered where the appliance reports HotButton recirculation
 - **Fault sensor:** a contact sensor that opens and logs on an error code, so HomeKit can notify you
 - **Temperature sensors:** hot water in and out, heating flow and return on a boiler or combi, and the optional outdoor probe. The hot water pair and the heating pair are chosen separately
-- **Push, not polling.** A change at the wall controller or in the NaviLink app reaches HomeKit in about a second. A rejected password is never retried
+- **Push, not polling.** A change at the wall controller or in the NaviLink app reaches HomeKit within seconds. A rejected password is never retried
 - **No analytics.** Nothing is sent anywhere except Navien's own service
 - **PagerDuty** *(optional)*: pages through [homebridge-pagerduty](https://github.com/tbaur/homebridge-pagerduty) on a boiler fault or a rejected sign-in. See [setup](docs/README-DETAILED.md#pagerduty)
 

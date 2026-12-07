@@ -68,7 +68,8 @@ Two prefixes, and which one a message uses is not arbitrary.
 ```
 cmd/1/navilink-a1b2c3d4e5f6/status/start            channel info request
 cmd/1/navilink-a1b2c3d4e5f6/status/channelstatus    status request
-cmd/1/navilink-a1b2c3d4e5f6/control                 every control command
+cmd/1/navilink-a1b2c3d4e5f6/control                 every control command (subscribed, separately)
+cmd/1/navilink-a1b2c3d4e5f6/control/#               commands below it, such as control/weeklyschedule (subscribed, separately)
 cmd/1/navilink-a1b2c3d4e5f6/res/channelinfo         channel descriptions (where answers arrive)
 cmd/1/navilink-a1b2c3d4e5f6/res/channelstatus       state (where answers arrive)
 cmd/1/navilink-a1b2c3d4e5f6/res/controlfail         a refused command
@@ -76,16 +77,44 @@ cmd/1/navilink-a1b2c3d4e5f6/connection              a gateway connection event
 cmd/1/200000/100000/{clientId}/res/channelinfo      nominated response topic
 cmd/1/200000/100000/{clientId}/res/channelstatus    nominated response topic
 cmd/1/200000/100000/{clientId}/res/controlfail      nominated response topic
+cmd/1/200000/100000/+/res/channelstatus             every client's status answers on this account (subscribed, separately)
 evt/1/navilink-a1b2c3d4e5f6/app-connection          this client's last will
 ```
 
-The plugin subscribes to all seven `res/` and `connection` topics, and classifies a frame by its last path segment, not by an exact topic.
+The plugin subscribes to all seven `res/` and `connection` topics, and separately to `control`, `control/#` and the account-wide status wildcard (see [Not every gateway answers on its prefix](#not-every-gateway-answers-on-its-prefix)). A frame directly under `res/` is classified by its last path segment; anything under `control` is another client's command.
 
 ### Answers arrive on the gateway prefix, for requests you did not make
 
 Every request nominates a session-prefix response topic. Measured against an NCB-240E, the answers arrived on the **gateway** prefix instead. A client that subscribed only to its nominated topic would connect, subscribe, and then wait forever.
 
 The gateway prefix carries no client identity, so every client watching an appliance sees every answer, including answers to the NaviLink app's requests. That is how a setpoint changed **in the NaviLink app or at the wall controller** reaches HomeKit in about a second without being polled for. On an account with one gateway, a session-prefix frame is attributed to that gateway. With several, it is dropped, because the gateway prefix carries the same answer with the MAC in it.
+
+### Not every gateway answers on its prefix
+
+An NPE-240A2's gateway does not: it answers only the client that asked, on that client's session topic. Left alone, the plugin would see a change made in the app at its next poll, up to `statusIntervalSec` later.
+
+`tests/fixtures/npe-240a2.app-change.json` records what four listeners, each on its own connection, saw while the app was opened and used to turn the power off and on, move the hot water setpoint up and back, and turn the schedule toggle off and on. `tests/unit/npe-240a2-app-change.test.ts` pins each observation below.
+
+| Listener | Subscribed to | Saw |
+| --- | --- | --- |
+| A | `cmd/{dt}/navilink-{mac}/#` and `evt/{dt}/navilink-{mac}/#` | The app's requests and commands. **No answer** on the gateway prefix, and no `app-connection` event from the app |
+| B | `cmd/{dt}/navilink-{mac}/control` | The power and setpoint commands, not the schedule writes |
+| C | `cmd/{dt}/navilink-{mac}/control/#` | The schedule writes to `control/weeklyschedule`, not the power and setpoint commands |
+| D | `cmd/{dt}/{homeSeq}/{userSeq}/+/res/#` | Every answer the gateway sent the app, on the app's session topic |
+
+So the plugin subscribes, separately, to two more things.
+
+**The app's answers.** `cmd/{dt}/{homeSeq}/{userSeq}/+/res/channelstatus` covers every client signed in to the same account, the app included. The broker allowed it. Each power and setpoint change was answered 2.6 to 4.0 seconds after the command, already carrying the new value, and while the app is open it asks for status every 20 seconds, so those answers keep HomeKit current at no cost. Only `channelstatus` is subscribed: another client's `controlfail` is about its command, not the plugin's. A change made from a different NaviLink account, under another `userSeq`, is not covered. This session's own answers match both this and its own topic, and the second copy is dropped.
+
+**The app's commands.** `cmd/{dt}/navilink-{mac}/control` and `cmd/{dt}/navilink-{mac}/control/#`. Both are needed: the MQTT spec says `control/#` also matches `control` itself, but the NaviLink broker does not deliver it that way (listeners B and C). A command from any client but this one (told apart by `clientID`) is the cue to ask for status itself, unless the gateway's answer to someone else shows up first: five seconds after the last command in a burst, or ten seconds after the first if the app keeps sending, and again five seconds after that, because the first answer after a change can still carry the old value. The command is not trusted as state: it says what the app asked for, and the status frames that follow say what the appliance did.
+
+A status frame for the commanded channel that the gateway sent another client, on the gateway prefix (the NCB-240E) or on another session topic of this account (the NPE-240A2), cancels the ask and its recheck: the plugin has the state without asking. The plugin's own session topic does not count, because an answer to its own request says nothing about what anyone else was sent. So the ask goes out only for a change the plugin cannot otherwise see: one made from another account, or with the account-wide subscription refused. A schedule toggle is answered with `res/weeklyschedule`, not a status frame, so it still costs one ask.
+
+**Announcing did not help.** The plugin registers an `app-connection` will with `status: 0` and never announces `status: 1`. `tests/fixtures/npe-240a2.app-change-announce.json` records a listener that published `status: 1` first: the gateway still answered only the app, on the app's topic, and sent nothing to the announcing client or on its prefix.
+
+Both subscriptions are separate and not fatal. A policy that refused one would lose only that, with a warning saying what it costs. A broker that answered the refusal by dropping the connection, not with a failure code, would fail that one attempt; the plugin's second attempt, a moment later, leaves the refused topics out. Either way the warning appears once, and the plugin does not ask for them again until Homebridge restarts.
+
+With other clients' frames arriving, a request can end in the same segment as an answer. Answers are therefore recognised only directly under `res/`; anything under `control` is a command, never an answer.
 
 ### The last will says the app went away
 

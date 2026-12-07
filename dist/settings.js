@@ -15,7 +15,7 @@
  * `api/protocol.ts` instead, next to the code that builds the frames.
  */
 Object.defineProperty(exports, "__esModule", { value: true });
-exports.MAX_PASSWORD_LENGTH = exports.MAX_NAME_LENGTH = exports.MAX_LOG_FIELD_LENGTH = exports.MAX_UNITS = exports.MAX_CHANNEL = exports.MIN_CHANNEL = exports.STALE_OBSERVATION_INTERVALS = exports.SWITCH_SETTLE_MS = exports.SETPOINT_COALESCE_MS = exports.HOMEKIT_WRITE_BUDGET_MS = exports.CONTROL_LOCKOUT_MS = exports.CONTROL_INTERVAL_FAIL_CODE = exports.CONTROL_RATE_LIMIT_MS = exports.DISCOVERY_BUDGET_MS = exports.UNREACHABLE_REWARN_MS = exports.MIN_REFRESH_DELAY_MS = exports.CREDENTIAL_REFRESH_MARGIN_MS = exports.MQTT_DOWN_GRACE_SEC = exports.MAX_DIAGNOSTICS_INTERVAL_SEC = exports.MIN_DIAGNOSTICS_INTERVAL_SEC = exports.DEFAULT_DIAGNOSTICS_INTERVAL_SEC = exports.MAX_STATUS_INTERVAL_SEC = exports.MIN_STATUS_INTERVAL_SEC = exports.DEFAULT_STATUS_INTERVAL_SEC = exports.GATEWAY_NOT_FOUND_BACKOFF_MAX_MS = exports.RECONNECT_STABLE_SESSION_MS = exports.RECONNECT_BACKOFF_FLOOR_MS = exports.RECONNECT_BACKOFF_MAX_MS = exports.RECONNECT_BACKOFF_BASE_MS = exports.MQTT_PING_TIMEOUT_MS = exports.MQTT_KEEPALIVE_SEC = exports.STATUS_RESPONSE_TIMEOUT_MS = exports.MQTT_SUBSCRIBE_TIMEOUT_MS = exports.MQTT_CONNECT_TIMEOUT_MS = exports.MAX_REST_BYTES = exports.REST_TIMEOUT_MS = exports.CONNECT_TIMEOUT_MS = exports.IOT_REGION = exports.IOT_ENDPOINT = exports.API_BASE = exports.DEFAULT_MODEL = exports.MANUFACTURER = exports.UNKNOWN_PLUGIN_VERSION = exports.UUID_PREFIX = exports.PLATFORM_NAME = exports.PLUGIN_NAME = void 0;
+exports.MAX_PASSWORD_LENGTH = exports.MAX_NAME_LENGTH = exports.MAX_LOG_FIELD_LENGTH = exports.MAX_UNITS = exports.MAX_CHANNEL = exports.MIN_CHANNEL = exports.STALE_OBSERVATION_INTERVALS = exports.SWITCH_SETTLE_MS = exports.SETPOINT_COALESCE_MS = exports.HOMEKIT_WRITE_BUDGET_MS = exports.CONTROL_LOCKOUT_MS = exports.CONTROL_INTERVAL_FAIL_CODE = exports.FOREIGN_COMMAND_RECHECK_MS = exports.FOREIGN_COMMAND_MAX_WAIT_MS = exports.FOREIGN_COMMAND_REFRESH_MS = exports.CONTROL_RATE_LIMIT_MS = exports.DISCOVERY_BUDGET_MS = exports.UNREACHABLE_REWARN_MS = exports.MIN_REFRESH_DELAY_MS = exports.CREDENTIAL_REFRESH_MARGIN_MS = exports.MQTT_DOWN_GRACE_SEC = exports.MAX_DIAGNOSTICS_INTERVAL_SEC = exports.MIN_DIAGNOSTICS_INTERVAL_SEC = exports.DEFAULT_DIAGNOSTICS_INTERVAL_SEC = exports.MAX_STATUS_INTERVAL_SEC = exports.MIN_STATUS_INTERVAL_SEC = exports.DEFAULT_STATUS_INTERVAL_SEC = exports.GATEWAY_NOT_FOUND_BACKOFF_MAX_MS = exports.RECONNECT_STABLE_SESSION_MS = exports.RECONNECT_BACKOFF_FLOOR_MS = exports.RECONNECT_BACKOFF_MAX_MS = exports.RECONNECT_BACKOFF_BASE_MS = exports.MQTT_PING_TIMEOUT_MS = exports.MQTT_KEEPALIVE_SEC = exports.STATUS_RESPONSE_TIMEOUT_MS = exports.MQTT_SUBSCRIBE_TIMEOUT_MS = exports.MQTT_CONNECT_TIMEOUT_MS = exports.MAX_REST_BYTES = exports.REST_TIMEOUT_MS = exports.CONNECT_TIMEOUT_MS = exports.IOT_REGION = exports.IOT_ENDPOINT = exports.API_BASE = exports.DEFAULT_MODEL = exports.MANUFACTURER = exports.UNKNOWN_PLUGIN_VERSION = exports.UUID_PREFIX = exports.PLATFORM_NAME = exports.PLUGIN_NAME = void 0;
 exports.maxObservationAgeMs = maxObservationAgeMs;
 exports.readPluginVersion = readPluginVersion;
 /** npm package name. Must match `package.json` `name` for Homebridge to load us. */
@@ -194,6 +194,37 @@ exports.UNREACHABLE_REWARN_MS = 60 * 60 * 1_000;
 exports.DISCOVERY_BUDGET_MS = 45_000;
 /** Minimum gap between two control commands to one appliance. */
 exports.CONTROL_RATE_LIMIT_MS = 1_000;
+/**
+ * How long after another client's command to ask for status.
+ *
+ * Some gateways (an NPE-240A2's, for one) answer only the client that asked,
+ * so a change made in the NaviLink app never reaches this plugin until its
+ * next poll. Seeing the app's command is the cue to ask for ourselves. Not at
+ * once: the app sends bursts, and an appliance's first frame after a change
+ * has been seen carrying the old value. Every command in the window resets
+ * it, so a burst is answered once, after its last command.
+ *
+ * Five seconds, because the gateway's own answer to the app usually arrives
+ * within four (two to four seconds on an NPE-240A2), and when the plugin sees
+ * that answer it does not need to ask at all.
+ */
+exports.FOREIGN_COMMAND_REFRESH_MS = 5_000;
+/**
+ * The longest a burst of another client's commands can put that ask off.
+ *
+ * Without it, a steady stream of commands (a slider dragged in the app) would
+ * reset {@link FOREIGN_COMMAND_REFRESH_MS} for as long as it lasted.
+ */
+exports.FOREIGN_COMMAND_MAX_WAIT_MS = 10_000;
+/**
+ * How long after that first ask to ask again.
+ *
+ * One answer is not enough when it can be the stale one, and a stale answer
+ * would otherwise stand until the next poll. Ten seconds after the last
+ * command in all, the same window a switch holds a press for
+ * (`SWITCH_SETTLE_MS`).
+ */
+exports.FOREIGN_COMMAND_RECHECK_MS = 5_000;
 /**
  * The `failCode` meaning "you sent that too soon after the last one".
  *

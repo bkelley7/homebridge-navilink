@@ -67,12 +67,21 @@ import {
   type ListedDevice,
   type NaviLinkSessionTokens,
 } from './api/rest'
-import { buildTopics, classifyTopic, responseTopic, type GatewayTopics } from './api/topics'
+import {
+  buildTopics,
+  classifyTopic,
+  isAnswerToAnotherClient,
+  responseTopic,
+  type GatewayTopics,
+} from './api/topics'
 import { ControlGate } from './control-gate'
 import {
   CONTROL_INTERVAL_FAIL_CODE,
   CONTROL_LOCKOUT_MS,
   CONTROL_RATE_LIMIT_MS,
+  FOREIGN_COMMAND_MAX_WAIT_MS,
+  FOREIGN_COMMAND_RECHECK_MS,
+  FOREIGN_COMMAND_REFRESH_MS,
   CREDENTIAL_REFRESH_MARGIN_MS,
   GATEWAY_NOT_FOUND_BACKOFF_MAX_MS,
   maxObservationAgeMs,
@@ -168,6 +177,21 @@ interface GatewayState {
   context: RequestContext
   /** Channel descriptions, once `channelinfo` has answered. */
   infoByChannel: Map<number, ChannelInfo>
+  /**
+   * The status ask pending after another client's commands: `debounce` fires
+   * {@link FOREIGN_COMMAND_REFRESH_MS} after the last one, `deadline`
+   * {@link FOREIGN_COMMAND_MAX_WAIT_MS} after the first, whichever is sooner.
+   */
+  foreignRefresh: {
+    debounce: ReturnType<typeof setTimeout>
+    deadline: ReturnType<typeof setTimeout>
+    channels: Set<number> | 'all'
+  } | undefined
+  /** The second ask, {@link FOREIGN_COMMAND_RECHECK_MS} after the first. */
+  foreignRecheck: {
+    timer: ReturnType<typeof setTimeout>
+    channels: Set<number> | 'all'
+  } | undefined
 }
 
 /** Owns the plugin's entire relationship with the NaviLink cloud. */
@@ -240,6 +264,21 @@ export class NaviLinkSession {
 
   /** True after an unexpected drop, so the next connect is a recovery. */
   private liveWasDown = false
+
+  /**
+   * The optional subscriptions the broker has refused, by a failure code or
+   * by dropping the connection. Every later connect, the hourly credential
+   * refresh included, leaves them out, so a refusal is warned about once and
+   * can never stop the session connecting twice.
+   */
+  private readonly refusedOptional = new Set<'commands' | 'sessions'>()
+
+  /**
+   * The last frame on a session topic. This session's own answers match two
+   * subscriptions, its own topic and the account-wide one, and the broker
+   * delivers a copy for each; the second is dropped.
+   */
+  private lastSessionFrame: { topic: string; payload: string } | undefined
 
   /** True when the current wait ended because this plugin closed the socket. */
   private lastCloseWasExpected = false
@@ -594,6 +633,8 @@ export class NaviLinkSession {
         topics: buildTopics(context),
         context,
         infoByChannel: new Map(),
+        foreignRefresh: undefined,
+        foreignRecheck: undefined,
       })
     }
     for (const mac of wanted) {
@@ -738,6 +779,74 @@ export class NaviLinkSession {
       .flatMap((gateway) => gateway.topics.subscriptions)
       .map((topic) => ({ topic, qos: 1 as const }))
     await connection.subscribe(topics)
+    const gateways = [...this.gateways.values()]
+    await this.subscribeOptionalGroup(
+      connection,
+      'sessions',
+      [...new Set(gateways.flatMap((gateway) => gateway.topics.accountStatusSubscriptions))],
+      'a change made in the NaviLink app will cost a status request',
+    )
+    await this.subscribeOptionalGroup(
+      connection,
+      'commands',
+      gateways.flatMap((gateway) => gateway.topics.commandSubscriptions),
+      'changes made in the NaviLink app may wait for the next status poll',
+    )
+  }
+
+  /**
+   * {@link subscribeOptional}, once per run for each group.
+   *
+   * When the broker drops the connection over a group, this attempt fails,
+   * and the next one, a moment later with the other signature, leaves the
+   * group out.
+   */
+  private async subscribeOptionalGroup(
+    connection: MqttConnection,
+    group: 'commands' | 'sessions',
+    topics: readonly string[],
+    consequence: string,
+  ): Promise<void> {
+    if (this.refusedOptional.has(group)) {
+      return
+    }
+    try {
+      if (!await this.subscribeOptional(connection, topics, consequence)) {
+        this.refusedOptional.add(group)
+      }
+    } catch (error) {
+      this.refusedOptional.add(group)
+      throw error
+    }
+  }
+
+  /**
+   * Subscribe to topics the session can do without.
+   *
+   * A separate SUBSCRIBE, so a refusal names these topics and nothing else,
+   * and not fatal, unlike the status topics. Returns whether it was granted.
+   * A refusal that took the connection down is warned about the same way and
+   * then rethrown, because this connection cannot carry on; the caller makes
+   * sure the next one does not ask again.
+   */
+  private async subscribeOptional(
+    connection: MqttConnection,
+    topics: readonly string[],
+    consequence: string,
+  ): Promise<boolean> {
+    if (topics.length === 0) {
+      return false
+    }
+    try {
+      await connection.subscribe(topics.map((topic) => ({ topic, qos: 1 as const })))
+      return true
+    } catch (error) {
+      this.log.warn(`${describeError(error)}; ${consequence}`)
+      if (!connection.isConnected) {
+        throw error
+      }
+      return false
+    }
   }
 
   private handleConnectionClosed(from: MqttConnection, error: Error): void {
@@ -854,15 +963,25 @@ export class NaviLinkSession {
     if (gateway === undefined) {
       return
     }
+    if (topic.startsWith(gateway.topics.accountSessions)) {
+      const last = this.lastSessionFrame
+      if (last !== undefined && last.topic === topic && last.payload === payload) {
+        return
+      }
+      this.lastSessionFrame = { topic, payload }
+    }
     switch (kind) {
       case 'channelinfo':
         this.handleChannelInfo(gateway, frame)
         return
       case 'channelstatus':
-        this.handleChannelStatus(gateway, frame)
+        this.handleChannelStatus(gateway, frame, isAnswerToAnotherClient(gateway.topics, topic))
         return
       case 'controlfail':
         this.handleControlFailure(gateway, frame)
+        return
+      case 'command':
+        this.handleCommand(gateway, frame)
         return
       case 'connection':
         this.log.debug(`${this.nameFor(gateway.listed.macAddress)}: gateway connection event`)
@@ -888,6 +1007,120 @@ export class NaviLinkSession {
     // ambiguity; with several the frame is dropped rather than attributed to
     // the wrong appliance, and the gateway prefix carries it anyway.
     return this.gateways.size === 1 ? [...this.gateways.values()][0] : undefined
+  }
+
+  /**
+   * A command some client sent this gateway, seen on its control topic.
+   *
+   * Our own come back too, and are ignored by `clientID`: those already ask
+   * for status themselves. Anyone else's (the NaviLink app, in practice) is the
+   * one sign this plugin gets of a change it did not make, on a gateway that
+   * answers only the client that asked. So it asks for status itself, once,
+   * shortly after the last command in a burst. Nothing in the command is
+   * trusted as state: it says what was asked for, and the status frame says
+   * what the appliance did.
+   */
+  private handleCommand(gateway: GatewayState, frame: unknown): void {
+    const envelope = asRecord(frame)
+    if (envelope === undefined || envelope.clientID === this.clientId) {
+      return
+    }
+    const channel = asRecord(asRecord(envelope.request)?.control)?.channelNumber
+    // A new change supersedes the recheck of an earlier one: its own cycle
+    // asks twice.
+    if (gateway.foreignRecheck !== undefined) {
+      clearTimeout(gateway.foreignRecheck.timer)
+      gateway.foreignRecheck = undefined
+    }
+    const pending = gateway.foreignRefresh
+    if (pending !== undefined) {
+      clearTimeout(pending.debounce)
+    }
+    let channels: Set<number> | 'all' = pending?.channels ?? new Set<number>()
+    if (typeof channel === 'number' && Number.isInteger(channel) && channels !== 'all') {
+      channels.add(channel)
+    } else {
+      // A command that does not name a channel could have changed any of them.
+      channels = 'all'
+    }
+    const ask = (): void => {
+      const due = gateway.foreignRefresh
+      if (due === undefined) {
+        return
+      }
+      clearTimeout(due.debounce)
+      clearTimeout(due.deadline)
+      gateway.foreignRefresh = undefined
+      this.log.debug(`${this.nameFor(gateway.listed.macAddress)}: no answer to another client's command seen; asking for status`)
+      this.refreshAfterCommandLogged(gateway, due.channels)
+      const recheck = setTimeout(() => {
+        gateway.foreignRecheck = undefined
+        this.refreshAfterCommandLogged(gateway, due.channels)
+      }, FOREIGN_COMMAND_RECHECK_MS)
+      recheck.unref?.()
+      gateway.foreignRecheck = { timer: recheck, channels: due.channels }
+    }
+    const debounce = setTimeout(ask, FOREIGN_COMMAND_REFRESH_MS)
+    debounce.unref?.()
+    let deadline = pending?.deadline
+    if (deadline === undefined) {
+      deadline = setTimeout(ask, FOREIGN_COMMAND_MAX_WAIT_MS)
+      deadline.unref?.()
+    }
+    gateway.foreignRefresh = { debounce, deadline, channels }
+    this.log.debug(`${this.nameFor(gateway.listed.macAddress)}: command from another client`)
+  }
+
+  /** {@link refreshAfterCommand}, from a timer: a failure is logged, never thrown. */
+  private refreshAfterCommandLogged(gateway: GatewayState, channels: Set<number> | 'all'): void {
+    this.refreshAfterCommand(gateway, channels).catch((error: unknown) => {
+      this.log.debug(`status refresh after another client's command failed: ${describeError(error)}`)
+    })
+  }
+
+  /**
+   * Drop the pending ask, and its recheck, once the gateway has answered
+   * another client for a channel they cover.
+   *
+   * The plugin sees that answer on the gateway prefix where the gateway
+   * answers every client (the NCB-240E), and on the app's own session topic
+   * where it answers only the client that asked (the NPE-240A2), through the
+   * account-wide subscription. Either way it already carries the state, so
+   * asking would only repeat it. A change made from another account, or with
+   * the account-wide subscription refused, shows no answer, and the ask goes
+   * ahead. Per change, not remembered: a stray frame costs one refresh, not
+   * the feature.
+   */
+  private cancelForeignRefresh(gateway: GatewayState, channelNumber: number): void {
+    const covers = (channels: Set<number> | 'all'): boolean => channels === 'all' || channels.has(channelNumber)
+    const pending = gateway.foreignRefresh
+    if (pending !== undefined && covers(pending.channels)) {
+      clearTimeout(pending.debounce)
+      clearTimeout(pending.deadline)
+      gateway.foreignRefresh = undefined
+      this.log.debug(`${this.nameFor(gateway.listed.macAddress)}: the gateway answered another client's command; not asking`)
+    }
+    const recheck = gateway.foreignRecheck
+    if (recheck !== undefined && covers(recheck.channels)) {
+      clearTimeout(recheck.timer)
+      gateway.foreignRecheck = undefined
+    }
+  }
+
+  /** Ask for status on the channels another client's commands touched. */
+  private async refreshAfterCommand(
+    gateway: GatewayState,
+    channels: Set<number> | 'all',
+  ): Promise<void> {
+    const known = [...gateway.infoByChannel.keys()]
+    const targets = channels === 'all' ? known : known.filter((channel) => channels.has(channel))
+    for (const channelNumber of targets) {
+      try {
+        await this.requestStatus(gateway, channelNumber)
+      } catch (error) {
+        this.log.debug(`status request after another client's command failed: ${describeError(error)}`)
+      }
+    }
   }
 
   /**
@@ -943,10 +1176,13 @@ export class NaviLinkSession {
     })
   }
 
-  private handleChannelStatus(gateway: GatewayState, frame: unknown): void {
+  private handleChannelStatus(gateway: GatewayState, frame: unknown, toAnotherClient = false): void {
     const status = parseChannelStatus(frame)
     if (status === undefined) {
       return
+    }
+    if (toAnotherClient) {
+      this.cancelForeignRefresh(gateway, status.channelNumber)
     }
     const info = gateway.infoByChannel.get(status.channelNumber)
     if (info === undefined) {
@@ -1165,6 +1401,17 @@ export class NaviLinkSession {
   }
 
   private clearTimers(): void {
+    for (const gateway of this.gateways.values()) {
+      if (gateway.foreignRefresh !== undefined) {
+        clearTimeout(gateway.foreignRefresh.debounce)
+        clearTimeout(gateway.foreignRefresh.deadline)
+        gateway.foreignRefresh = undefined
+      }
+      if (gateway.foreignRecheck !== undefined) {
+        clearTimeout(gateway.foreignRecheck.timer)
+        gateway.foreignRecheck = undefined
+      }
+    }
     if (this.statusTimer !== undefined) {
       clearInterval(this.statusTimer)
       this.statusTimer = undefined
