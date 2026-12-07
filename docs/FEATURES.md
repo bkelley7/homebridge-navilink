@@ -20,7 +20,7 @@ A checklist of what is built. The plugin aims to cover everything about a Navien
 
 ### Reliability
 
-- ✅ **Push, not polling.** A change made in the NaviLink app or at the wall controller reaches HomeKit in about a second. The poll is only a backstop
+- ✅ **Push, not polling.** A change made in the NaviLink app or at the wall controller reaches HomeKit in about a second. On a gateway that answers only the client that asked (an NPE-240A2's, for one), the plugin watches the gateway's answers to the app on the same account, or failing that the app's commands, so the change arrives in a few seconds. The poll is only a backstop
 - ✅ **A rejected password is never retried.** The session stops and logs `NaviLink rejected the email address or password; sign-in stopped`
 - ✅ **PagerDuty signals** (`options.pagerdutySignals`, off by default): `fault.<name>` when an appliance reports an error code, using that appliance's name from config, and `auth-failed` when NaviLink rejects the account and sign-in stops
 - ✅ **Credentials are renewed on a clock,** a few minutes before they expire. A planned refresh is not logged as an outage; tiles stay current

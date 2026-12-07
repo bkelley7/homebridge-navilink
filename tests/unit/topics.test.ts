@@ -13,6 +13,7 @@
 import {
   buildTopics,
   classifyTopic,
+  isAnswerToAnotherClient,
   responseTopic,
   type FrameKind,
   type TopicIdentity,
@@ -111,6 +112,39 @@ describe('responseTopic', () => {
   })
 })
 
+describe('the command watch', () => {
+  it('covers the control topic and everything below it, kept out of the required subscriptions', () => {
+    // `control` by name: the NaviLink broker does not deliver it to a
+    // `control/#` subscriber, though the MQTT spec says it should.
+    const topics = buildTopics(identity)
+    expect(topics.commandSubscriptions).toEqual([`${GATEWAY}control`, `${GATEWAY}control/#`])
+    expect(topics.subscriptions).not.toContain(`${GATEWAY}control`)
+    expect(topics.subscriptions).not.toContain(`${GATEWAY}control/#`)
+  })
+})
+
+describe('the account-wide status watch', () => {
+  const topics = buildTopics(identity)
+
+  it('covers every client session on this account, status only, kept out of the required subscriptions', () => {
+    expect(topics.accountStatusSubscriptions).toEqual(['cmd/1/200000/100000/+/res/channelstatus'])
+    expect(topics.subscriptions).not.toContain('cmd/1/200000/100000/+/res/channelstatus')
+  })
+
+  it.each([
+    ['the gateway prefix', `${GATEWAY}res/channelstatus`, true],
+    ["the app's session topic", 'cmd/1/200000/100000/NAVILINK-APP/res/channelstatus', true],
+    ["this session's own topic", `${SESSION}channelstatus`, false],
+    ['another account', 'cmd/1/200000/999999/NAVILINK-APP/res/channelstatus', false],
+    ['another home', 'cmd/1/999999/100000/NAVILINK-APP/res/channelstatus', false],
+    ['a deeper topic', 'cmd/1/200000/100000/NAVILINK-APP/res/channelstatus/extra', false],
+    ['an empty client', 'cmd/1/200000/100000//res/channelstatus', false],
+    ["another client's channelinfo", 'cmd/1/200000/100000/NAVILINK-APP/res/channelinfo', false],
+  ])('counts a status frame on %s as the gateway answering someone else: %s', (_name, topic, expected) => {
+    expect(isAnswerToAnotherClient(topics, topic)).toBe(expected)
+  })
+})
+
 describe('classifyTopic', () => {
   it('reads a frame the same way on either prefix', () => {
     // Matching exactly would drop a frame that arrived on the unexpected
@@ -125,6 +159,18 @@ describe('classifyTopic', () => {
 
   it('recognises the gateway announcing that it came or went', () => {
     expect(classifyTopic(`${GATEWAY}connection`)).toBe('connection')
+  })
+
+  it("reads another client's command as a command, on control or below it", () => {
+    expect(classifyTopic(`${GATEWAY}control`)).toBe('command')
+    expect(classifyTopic(`${GATEWAY}control/weeklyschedule`)).toBe('command')
+  })
+
+  it('does not read a request as its answer', () => {
+    // Another client's request ends in the same word as the answer to it.
+    expect(classifyTopic(`${GATEWAY}status/channelstatus`)).toBe('other')
+    expect(classifyTopic(`${GATEWAY}status/start`)).toBe('other')
+    expect(classifyTopic(`${GATEWAY}control/channelstatus`)).toBe('command')
   })
 
   it('ignores a frame kind nobody here has needed rather than treating it as a fault', () => {
