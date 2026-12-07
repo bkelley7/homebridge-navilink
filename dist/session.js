@@ -805,6 +805,7 @@ class NaviLinkSession {
             clearTimeout(due.debounce);
             clearTimeout(due.deadline);
             gateway.foreignRefresh = undefined;
+            this.log.debug(`${this.nameFor(gateway.listed.macAddress)}: no answer to another client's command seen; asking for status`);
             this.refreshAfterCommandLogged(gateway, due.channels);
             const recheck = setTimeout(() => {
                 gateway.foreignRecheck = undefined;
@@ -821,7 +822,7 @@ class NaviLinkSession {
             deadline.unref?.();
         }
         gateway.foreignRefresh = { debounce, deadline, channels };
-        this.log.debug(`${this.nameFor(gateway.listed.macAddress)}: command from another client; refreshing`);
+        this.log.debug(`${this.nameFor(gateway.listed.macAddress)}: command from another client`);
     }
     /** {@link refreshAfterCommand}, from a timer: a failure is logged, never thrown. */
     refreshAfterCommandLogged(gateway, channels) {
@@ -849,6 +850,7 @@ class NaviLinkSession {
             clearTimeout(pending.debounce);
             clearTimeout(pending.deadline);
             gateway.foreignRefresh = undefined;
+            this.log.debug(`${this.nameFor(gateway.listed.macAddress)}: the gateway answered another client's command; not asking`);
         }
         const recheck = gateway.foreignRecheck;
         if (recheck !== undefined && covers(recheck.channels)) {
