@@ -549,16 +549,26 @@ describe('signing in', () => {
     expect(page.labels().some((text) => text.startsWith('HotButton recirculation switch'))).toBe(true)
   })
 
-  it('leaves the recirculation schedule switch out until a sign-in says what the appliance is', async () => {
+  it('shows a saved recirculation schedule switch before a sign-in, ticked, like the other hardware', async () => {
     const page = await load({
       config: [{
         ...configured[0],
         devices: [{ id: 'a1b2c3d4e5f6:1', name: 'Boiler', recirculationSchedule: true }],
       }],
     })
-    expect(page.labels().some((text) => text.startsWith('Recirculation schedule switch'))).toBe(false)
-    // Not shown is not the same as turned off: the saved choice stands.
+    const label = page.labels().find((text) => text.startsWith('Recirculation schedule switch'))
+    expect(label).toBe('Recirculation schedule switch: on follows the weekly schedule, off recirculates always')
+    expect(page.option(label ?? '').checked).toBe(true)
+    expect(page.option(label ?? '').disabled).toBe(false)
     expect(page.savedDevices()[0]?.recirculationSchedule).toBe(true)
+  })
+
+  it('leaves an unsaved recirculation schedule switch out until a sign-in says what the appliance is', async () => {
+    // Greyed out, its reason would be untrue of most appliances: a combi has
+    // no recirculation setting to be None or HotButton.
+    const page = await load({ config: configured })
+    expect(page.labels().some((text) => text.startsWith('Recirculation schedule switch'))).toBe(false)
+    expect(page.byId('devices').textContent).not.toMatch(/None or HotButton/)
   })
 
   it('turns off a choice the appliance turns out not to support', async () => {

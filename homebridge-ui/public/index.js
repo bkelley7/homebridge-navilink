@@ -505,10 +505,9 @@
 
     const options = el('div', { class: 'nl-options' })
     for (const accessory of ACCESSORIES) {
-      if (accessory.families && (!device.known || !accessory.families.includes(device.family))) {
+      if (accessory.families && !familyAllows(accessory, device)) {
         // Not greyed out but absent: no setting on this appliance would make
-        // it work. Before a sign-in the family is not known, so the row waits
-        // for one; a value already in the configuration is kept as it is.
+        // it work, and a greyed row's reason would not be true of it.
         continue
       }
       const available = !accessory.requires || device.capabilities[accessory.requires] === true
@@ -524,6 +523,22 @@
     }
     card.append(options)
     return card
+  }
+
+  /**
+   * Whether a row limited to some families belongs on this card.
+   *
+   * After a sign-in, by the family the appliance reported. Before one the
+   * family is not known, but a row the saved configuration has on could only
+   * have been ticked on a family it belongs to, so it is shown, ticked, like
+   * the other hardware rows. Any other appliance leaves the row out until a
+   * sign-in says what it is.
+   */
+  function familyAllows(accessory, device) {
+    if (device.known) {
+      return accessory.families.includes(device.family)
+    }
+    return device[accessory.key] === true
   }
 
   function refreshSummary() {
