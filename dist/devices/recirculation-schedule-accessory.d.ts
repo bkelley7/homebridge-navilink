@@ -38,7 +38,10 @@
  *
  * As with the other switches: the appliance's first status frame after a
  * command has been seen still carrying the state from before it. See
- * `press-hold.ts`.
+ * `press-hold.ts`. Unlike theirs, this command can wait: behind an earlier
+ * press, then for a description and a read. So the hold does not run out
+ * while the press is still waiting, and starts again when its write goes out:
+ * the stale frame comes after the write, not after the tap.
  */
 import type { ChannelObservation, RefreshReason } from '../types';
 import { BaseAccessory } from './base-accessory';
@@ -50,6 +53,8 @@ export declare class RecirculationScheduleAccessory extends BaseAccessory {
     private warnedReason;
     /** Presses made so far; the newest is the only one that settles the tile. */
     private presses;
+    /** The newest press's state while it is still queued or being written. */
+    private writing;
     /** A press the appliance has not confirmed yet. */
     private readonly hold;
     constructor(init: AccessoryInit);
@@ -57,6 +62,8 @@ export declare class RecirculationScheduleAccessory extends BaseAccessory {
     private writeOn;
     protected updateFromObservation(observation: ChannelObservation, reason: RefreshReason): void;
     stop(): void;
+    /** The hold ran out: keep holding while the press is still waiting to be written. */
+    private holdExpired;
     private restore;
     private warnUnusable;
 }

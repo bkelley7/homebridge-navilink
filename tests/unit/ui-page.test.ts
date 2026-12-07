@@ -373,13 +373,14 @@ describe('opening the page', () => {
 
   it('does not invent fitted hardware for an appliance nothing has described', async () => {
     const page = await load({ config: configured })
-    // Recirculation, the recirculation schedule, an outdoor probe and a
-    // heating thermostat stay off until a sign-in says they exist. Offering
-    // them on a configuration-only card is how a tile that can never work
-    // gets ticked.
+    // Recirculation, an outdoor probe and a heating thermostat stay off until
+    // a sign-in says they exist. Offering them on a configuration-only card
+    // is how a tile that can never work gets ticked. The recirculation
+    // schedule is not shown at all until then: it depends on the family.
     const disabled = page.byId('devices').descendants()
       .filter((node) => node.tagName === 'input' && node.disabled)
-    expect(disabled).toHaveLength(4)
+    expect(disabled).toHaveLength(3)
+    expect(page.labels().some((text) => text.startsWith('Recirculation schedule switch'))).toBe(false)
   })
 
   it('offers the heating sensors before a sign-in without claiming there is no loop', async () => {
@@ -546,6 +547,18 @@ describe('signing in', () => {
     expect(page.labels().some((text) => text.startsWith('Recirculation schedule switch'))).toBe(false)
     // The other recirculation switch is still there, greyed with its reason.
     expect(page.labels().some((text) => text.startsWith('HotButton recirculation switch'))).toBe(true)
+  })
+
+  it('leaves the recirculation schedule switch out until a sign-in says what the appliance is', async () => {
+    const page = await load({
+      config: [{
+        ...configured[0],
+        devices: [{ id: 'a1b2c3d4e5f6:1', name: 'Boiler', recirculationSchedule: true }],
+      }],
+    })
+    expect(page.labels().some((text) => text.startsWith('Recirculation schedule switch'))).toBe(false)
+    // Not shown is not the same as turned off: the saved choice stands.
+    expect(page.savedDevices()[0]?.recirculationSchedule).toBe(true)
   })
 
   it('turns off a choice the appliance turns out not to support', async () => {

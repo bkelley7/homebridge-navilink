@@ -38,7 +38,10 @@
  *
  * As with the other switches: the appliance's first status frame after a
  * command has been seen still carrying the state from before it. See
- * `press-hold.ts`.
+ * `press-hold.ts`. Unlike theirs, this command can wait: behind an earlier
+ * press, then for a description and a read. So the hold does not run out
+ * while the press is still waiting, and starts again when its write goes out:
+ * the stale frame comes after the write, not after the tap.
  */
 
 import type { CharacteristicValue, Service } from 'homebridge'
@@ -59,8 +62,11 @@ export class RecirculationScheduleAccessory extends BaseAccessory {
   /** Presses made so far; the newest is the only one that settles the tile. */
   private presses = 0
 
+  /** The newest press's state while it is still queued or being written. */
+  private writing: boolean | undefined
+
   /** A press the appliance has not confirmed yet. */
-  private readonly hold = new PressHold(() => this.restore())
+  private readonly hold = new PressHold(() => this.holdExpired())
 
   constructor(init: AccessoryInit) {
     super(init)
@@ -117,10 +123,15 @@ export class RecirculationScheduleAccessory extends BaseAccessory {
     this.presses += 1
     const press = this.presses
     const isLatest = (): boolean => press === this.presses
+    this.writing = wantOn
     await this.completeWithinBudget('recirculation schedule', async () => {
       try {
         await this.host.control(this.deviceId).setRecirculationSchedule(wantOn)
         if (isLatest()) {
+          // Written just now, perhaps well after the tap: the window for a
+          // stale frame runs from here.
+          this.writing = undefined
+          this.hold.start(wantOn)
           this.host.noteOptimisticWrite(this.deviceId, { recirculationScheduleOn: wantOn })
           this.logAction(wantOn ? 'RECIRCULATE ON SCHEDULE' : 'RECIRCULATE ALWAYS')
         }
@@ -128,6 +139,7 @@ export class RecirculationScheduleAccessory extends BaseAccessory {
         const detail = error instanceof ControlRejectedError ? error.message : describeError(error)
         this.warnWriteFailure(`schedule change failed: ${detail}`)
         if (isLatest()) {
+          this.writing = undefined
           this.hold.end()
           this.restore()
         }
@@ -156,8 +168,18 @@ export class RecirculationScheduleAccessory extends BaseAccessory {
   }
 
   override stop(): void {
+    this.writing = undefined
     this.hold.end()
     super.stop()
+  }
+
+  /** The hold ran out: keep holding while the press is still waiting to be written. */
+  private holdExpired(): void {
+    if (this.writing !== undefined) {
+      this.hold.start(this.writing)
+      return
+    }
+    this.restore()
   }
 
   private restore(): void {

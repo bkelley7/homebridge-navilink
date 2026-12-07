@@ -1938,6 +1938,35 @@ describe('the recirculation schedule', () => {
     await built.session.stop()
   })
 
+  it('refuses, reading nothing, when the fresh description leaves the channel out', async () => {
+    // Channels kept from earlier descriptions are never removed, so the
+    // check must be made on this answer, not on what is remembered.
+    const built = await ready()
+    const without = structuredClone(npeWeekly) as {
+      response: { channelInfo: { channelList: { channelNumber: number }[] } }
+    }
+    without.response.channelInfo.channelList[0]!.channelNumber = 2
+    const writing = built.session.publishRecirculationSchedule(DEVICE_ID, false)
+    const outcome = expect(writing).rejects.toThrow(/channel 1 not in the fresh description; nothing sent/)
+    await describe_(built, without)
+    await outcome
+    expect(published(built, topics.scheduleRequest)).toHaveLength(0)
+    expect(published(built, topics.scheduleControl)).toHaveLength(0)
+    await built.session.stop()
+  })
+
+  it('does not write when a lockout arrives during the read', async () => {
+    const built = await ready()
+    const writing = built.session.publishRecirculationSchedule(DEVICE_ID, false)
+    const outcome = expect(writing).rejects.toThrow(/rate limited/)
+    await describe_(built)
+    built.connection.deliverControlFailure(2)
+    answer(built)
+    await outcome
+    expect(published(built, topics.scheduleControl)).toHaveLength(0)
+    await built.session.stop()
+  })
+
   it('ends a press waiting on the read when the session stops', async () => {
     const built = await ready()
     const writing = built.session.publishRecirculationSchedule(DEVICE_ID, false)

@@ -143,9 +143,9 @@ This is why the plugin feels live, not laggy. It is worth not breaking.
 }
 ```
 
-### `sessionID` cannot be used to correlate
+### `sessionID` comes back truncated
 
-The cloud echoes it back **truncated from milliseconds to seconds**. A client that matches a response to its request on this value silently never matches. Responses are attributed by topic instead. The one exception is the weekly-schedule read, which compares the echo as a prefix of what it sent (at least ten digits): see below.
+The cloud echoes it back **truncated from milliseconds to seconds**. A client that compares it for equality silently never matches. Most responses are attributed by topic instead. The weekly-schedule read is matched on it, by comparing the echo as a prefix of what was sent (at least ten digits): see below.
 
 ### `additionalValue` is a string, and it matters
 
@@ -270,11 +270,11 @@ Sniffed from the NaviLink app on an NPE-240A2. Flipping the app's scheduled-reci
 
 `flag` is `1` for "on at this time" and `2` for "off". The app sends every day, every time, even when only the toggle changed. **There is no flag-only form**, so a client that wants to flip the toggle must send the schedule as well, and a schedule it got wrong replaces the user's week.
 
-So the plugin never sends one it remembered or built, and writes only to NPE2, the one family it has been tested on. Each press first asks for `channelinfo` again and refuses unless the channel is NPE2 with `onDemandUse: 3`: the setting can be changed at the heater, so connect-time knowledge is not enough. It then reads the schedule (`0x01000006`, `request.status: { channelNumber }`), refuses unless the answer echoes the read's `sessionID` (truncated, as above), is exactly seven distinct days with matching slot counts and in-range times, and carries no key the plugin does not know at any level, and writes it back with only `weeklyControl` changed. The read answer and the write spell the list differently: `weeklySchdList` with `totalDayCount`, days 1 to 7, on the way in; `weeklyScheduleList`, days 7 to 1, on the way out. The plugin writes the app's spelling and order. See `src/api/schedule.ts`.
+So the plugin never sends one it remembered or built, and writes only to NPE2, the one family it has been tested on. Each press first asks for `channelinfo` again and refuses unless that answer describes the channel, as NPE2 with `onDemandUse: 3`: the setting can be changed at the heater, so connect-time knowledge is not enough. It then reads the schedule (`0x01000006`, `request.status: { channelNumber }`), refuses unless the answer echoes the read's `sessionID` (truncated, as above), is exactly seven distinct days with matching slot counts and in-range times, and carries no key the plugin does not know at any level, and writes it back with only `weeklyControl` changed. The read answer and the write spell the list differently: `weeklySchdList` with `totalDayCount`, days 1 to 7, on the way in; `weeklyScheduleList`, days 7 to 1, on the way out. The plugin writes the app's spelling and order. See `src/api/schedule.ts`.
 
 Recorded side by side on an NPE-240A2, over a test week in which every day was different, the plugin's write and the app's are the same frame apart from `clientID`, `sessionID` and `responseTopic`, which name the sender; a test compares them (`npe-240a2.weeklyschedule-control.app.json`). The app's key order changes from one write to the next, so the gateway does not depend on it. Each write, the app's or the plugin's, is answered about two seconds later with a `res/weeklyschedule` to the writer alone, carrying the week as written; reading the schedule again afterwards returned the same week, every day in its place.
 
-The answer to the read was never seen on the gateway prefix, even by a client subscribed to `cmd/{dt}/navilink-{mac}/#`. It arrives on the session topic the read nominates. The schedule topics are subscribed only when the switch is configured, in their own SUBSCRIBE, so an account whose policy refused them would lose only this switch. A press takes its control-gate slot before the describe and the read and holds it for long enough to cover both, so nothing else queued for the gateway goes out between reading the week and writing it back. Presses queue per gateway, the last press per channel winning. An answer on a session topic is attributed by the `macAddress` it names, so on an account with several gateways one gateway's week is never written to another.
+The answer to the read was never seen on the gateway prefix, even by a client subscribed to `cmd/{dt}/navilink-{mac}/#`. It arrives on the session topic the read nominates. The schedule topics are subscribed only when the switch is configured, in their own SUBSCRIBE, so an account whose policy refused them would lose only this switch. A press takes its control-gate slot before the describe and the read and holds it for long enough to cover both, so nothing else queued for the gateway goes out between reading the week and writing it back. A lockout reported during the read is checked for again just before the write, which is then not sent. Presses queue per gateway, the last press per channel winning. An answer on a session topic is attributed by the `macAddress` it names, so on an account with several gateways one gateway's week is never written to another.
 
 The app's write and the appliance's answer end in the same segment (`control/weeklyschedule`, `res/weeklyschedule`). Only the one under `res/` is an answer, so the app's own write, seen on the gateway's control topic, can never be taken for the schedule a write of ours is built from.
 
@@ -296,7 +296,7 @@ The plugin answers this by pausing control for 30 seconds. The lockout's real du
 
 ### A failure cannot be routed back to the command that caused it
 
-The frame names no command, and `sessionID` does not survive the round trip intact (see above). So a refusal is logged, not thrown. That is why the log line matters: a control that silently did nothing is otherwise undiagnosable.
+The frame names no command. A truncated `sessionID` can be matched by prefix (see above), but no failure frame has been recorded to show that it carries one, and two commands sent in the same second could not be told apart. So a refusal is logged, not thrown. That is why the log line matters: a control that silently did nothing is otherwise undiagnosable.
 
 ## What this plugin does not use
 

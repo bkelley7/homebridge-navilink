@@ -160,7 +160,10 @@ export declare class NaviLinkSession {
     private readonly scheduleQueues;
     /** The schedule read waiting for its answer, per gateway MAC. */
     private readonly scheduleWaiters;
-    /** A channel description a schedule press is waiting for, per gateway MAC. */
+    /**
+     * A channel description a schedule press is waiting for, per gateway MAC.
+     * Given the channels that answer described, or undefined if it never came.
+     */
     private readonly infoWaiters;
     /** Gateways already warned about as offline, so an hourly refresh does not repeat it. */
     private readonly warnedOffline;
@@ -250,7 +253,10 @@ export declare class NaviLinkSession {
      * Ask the gateway to describe its channels again, and return this one.
      *
      * Throws a {@link ControlRejectedError} ending in "nothing sent" when no
-     * description arrives, because then a schedule write does not happen.
+     * description arrives, because then a schedule write does not happen. The
+     * channel must be in that answer: the channels kept from earlier ones are
+     * never removed, so one a fresh description leaves out would otherwise be
+     * judged on what it said before.
      */
     private describeChannel;
     /**
@@ -422,11 +428,12 @@ export declare class NaviLinkSession {
      *
      * This arrives on its own topic rather than as an answer to the publish, so
      * it cannot be handed back to the accessory that asked. The frame names no
-     * command and echoes no correlation value that survives the round trip.
-     * (The cloud truncates the `sessionID` it echoes from milliseconds to
-     * seconds, so matching on it does not work either.) It is therefore logged,
-     * not thrown, and logged as a warning because a control that
-     * silently did nothing is exactly what a user needs to see.
+     * command. A `sessionID` echoed truncated to seconds can be matched by
+     * prefix, as the schedule read is, but no failure frame has been recorded to
+     * show that it carries one, and two commands in the same second could not
+     * be told apart. It is therefore logged, not thrown, and logged as a
+     * warning because a control that silently did nothing is exactly what a
+     * user needs to see.
      *
      * `failCode` 2 is the one documented value: commands sent too quickly. The
      * gateway is locked out of control for a while afterwards, so the plugin

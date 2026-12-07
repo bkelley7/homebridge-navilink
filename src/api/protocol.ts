@@ -163,10 +163,11 @@ function envelope(input: {
     request,
     requestTopic,
     responseTopic,
-    // A correlation value the gateway echoes. Milliseconds since the epoch, as
-    // a string, which is what the app sends. Not used to match responses: the
-    // answers arrive on the gateway's own topic, where they are not
-    // necessarily answers to anything we asked.
+    // A correlation value the gateway echoes, truncated to seconds.
+    // Milliseconds since the epoch, as a string, which is what the app sends.
+    // Status answers are not matched on it: many arrive on the gateway's own
+    // topic, where they are not necessarily answers to anything we asked. The
+    // weekly-schedule read is, by prefix (see `session.ts`).
     sessionID: String(Date.now()),
   })
 }

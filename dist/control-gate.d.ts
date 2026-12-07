@@ -57,9 +57,9 @@ export declare class ControlGate {
      * Throw if a command to this gateway would be refused now, without taking
      * a slot.
      *
-     * For a command that has to read before it writes: the read is not a
-     * control command, so it must not take the slot, but a locked-out or
-     * closed gateway should not be read from either.
+     * For a command that reads before it writes: its slot was taken before the
+     * read, so a lockout reported during the read is only seen here, just
+     * before the write goes out.
      */
     check(mac: string): void;
     /**

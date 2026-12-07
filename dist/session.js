@@ -143,7 +143,10 @@ class NaviLinkSession {
     scheduleQueues = new Map();
     /** The schedule read waiting for its answer, per gateway MAC. */
     scheduleWaiters = new Map();
-    /** A channel description a schedule press is waiting for, per gateway MAC. */
+    /**
+     * A channel description a schedule press is waiting for, per gateway MAC.
+     * Given the channels that answer described, or undefined if it never came.
+     */
     infoWaiters = new Map();
     /** Gateways already warned about as offline, so an hourly refresh does not repeat it. */
     warnedOffline = new Set();
@@ -406,6 +409,9 @@ class NaviLinkSession {
             await this.confirmControl(gateway, channelNumber);
             return;
         }
+        // The slot was taken before the read, so a lockout the cloud reported
+        // since then has not been seen yet. The write is the command it applies to.
+        this.controlGate.check(mac);
         this.options.metrics?.command();
         const frame = (0, protocol_1.weeklyScheduleControl)({
             context: gateway.context,
@@ -443,7 +449,10 @@ class NaviLinkSession {
      * Ask the gateway to describe its channels again, and return this one.
      *
      * Throws a {@link ControlRejectedError} ending in "nothing sent" when no
-     * description arrives, because then a schedule write does not happen.
+     * description arrives, because then a schedule write does not happen. The
+     * channel must be in that answer: the channels kept from earlier ones are
+     * never removed, so one a fresh description leaves out would otherwise be
+     * judged on what it said before.
      */
     async describeChannel(mac, channelNumber) {
         const gateway = this.gateways.get(mac);
@@ -453,19 +462,21 @@ class NaviLinkSession {
         const answered = new Promise((resolve) => {
             this.infoWaiters.set(mac, resolve);
         });
+        let fresh;
         try {
             await this.requestChannelInfo(gateway);
             const result = await (0, utils_1.raceTimeout)(answered, settings_1.STATUS_RESPONSE_TIMEOUT_MS);
-            if (result !== true) {
+            if (result === utils_1.TIMED_OUT || result === undefined) {
                 throw new utils_1.ControlRejectedError('channel description did not arrive; nothing sent');
             }
+            fresh = result;
         }
         finally {
             this.infoWaiters.delete(mac);
         }
-        const described = this.gateways.get(mac)?.infoByChannel.get(channelNumber);
+        const described = fresh.find((channel) => channel.channelNumber === channelNumber);
         if (described === undefined) {
-            throw new utils_1.ControlRejectedError(`channel ${channelNumber} not described; nothing sent`);
+            throw new utils_1.ControlRejectedError(`channel ${channelNumber} not in the fresh description; nothing sent`);
         }
         return described;
     }
@@ -529,7 +540,7 @@ class NaviLinkSession {
         }
         this.scheduleWaiters.clear();
         for (const waiter of this.infoWaiters.values()) {
-            waiter(false);
+            waiter(undefined);
         }
         this.infoWaiters.clear();
     }
@@ -1217,11 +1228,12 @@ class NaviLinkSession {
      *
      * This arrives on its own topic rather than as an answer to the publish, so
      * it cannot be handed back to the accessory that asked. The frame names no
-     * command and echoes no correlation value that survives the round trip.
-     * (The cloud truncates the `sessionID` it echoes from milliseconds to
-     * seconds, so matching on it does not work either.) It is therefore logged,
-     * not thrown, and logged as a warning because a control that
-     * silently did nothing is exactly what a user needs to see.
+     * command. A `sessionID` echoed truncated to seconds can be matched by
+     * prefix, as the schedule read is, but no failure frame has been recorded to
+     * show that it carries one, and two commands in the same second could not
+     * be told apart. It is therefore logged, not thrown, and logged as a
+     * warning because a control that silently did nothing is exactly what a
+     * user needs to see.
      *
      * `failCode` 2 is the one documented value: commands sent too quickly. The
      * gateway is locked out of control for a while afterwards, so the plugin
@@ -1253,7 +1265,7 @@ class NaviLinkSession {
         if (waiter !== undefined) {
             // Asked for by a schedule press, which reads status itself afterwards.
             this.infoWaiters.delete(gateway.listed.macAddress);
-            waiter(true);
+            waiter(channels);
             return;
         }
         // Now that the channels and their unit counts are known, ask each for its

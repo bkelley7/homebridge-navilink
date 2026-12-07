@@ -505,8 +505,10 @@
 
     const options = el('div', { class: 'nl-options' })
     for (const accessory of ACCESSORIES) {
-      if (accessory.families && device.known && !accessory.families.includes(device.family)) {
-        // Not greyed out but absent: no setting on this appliance would make it work.
+      if (accessory.families && (!device.known || !accessory.families.includes(device.family))) {
+        // Not greyed out but absent: no setting on this appliance would make
+        // it work. Before a sign-in the family is not known, so the row waits
+        // for one; a value already in the configuration is kept as it is.
         continue
       }
       const available = !accessory.requires || device.capabilities[accessory.requires] === true

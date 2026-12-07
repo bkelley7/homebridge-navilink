@@ -548,6 +548,36 @@ describe('the recirculation schedule switch', () => {
       jest.useRealTimers()
     })
 
+    it('holds while the press waits to be written, and for the full window after the write', async () => {
+      // A press queued behind another, then describing and reading, can be
+      // written well after the tap. The stale frame comes after the write.
+      const { built, accessory } = build({ observation: observation({ recirculationScheduleOn: true }) })
+      built.loopback(accessory)
+      const release = built.holdNextControl()
+      const pressing = on(built).write(false)
+      await settle()
+      const stale = observation({ recirculationScheduleOn: true })
+      built.setObservation(stale)
+      jest.advanceTimersByTime(SWITCH_SETTLE_MS + 2_000)
+      accessory.applyObservation(stale, 'push')
+      expect(on(built).read()).toBe(false)
+      expect(on(built).updates).not.toContain(true)
+
+      release()
+      await pressing
+      await settle()
+      jest.advanceTimersByTime(SWITCH_SETTLE_MS - 1_000)
+      // The appliance's stale frame after the write.
+      built.setObservation(stale)
+      accessory.applyObservation(stale, 'push')
+      expect(on(built).read()).toBe(false)
+      expect(on(built).updates).not.toContain(true)
+
+      // And it still runs out, if nothing agrees.
+      jest.advanceTimersByTime(1_000)
+      expect(on(built).read()).toBe(true)
+    })
+
     /** Press the tile off, then deliver the frame the appliance sends straight after. */
     async function pressThenStaleFrame(): Promise<{ built: Harness; accessory: RecirculationScheduleAccessory }> {
       const { built, accessory } = build({ observation: observation({ recirculationScheduleOn: true }) })

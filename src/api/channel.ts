@@ -8,8 +8,8 @@
  *
  * Two frame types carry everything the plugin knows. `channelinfo` is the
  * appliance's description of itself: what family it is, which scale it
- * speaks, what the installer set the setpoint limits to, whether a
- * how recirculation is set up. It is settled at commissioning, but not
+ * speaks, what the installer set the setpoint limits to, how recirculation
+ * is set up. It is settled at commissioning, but not
  * fixed: an installer or owner can change the recirculation setting at the
  * heater later, and `onDemandUse` changes with it. So a decision that
  * replaces something on the appliance asks for it fresh first.
