@@ -25,9 +25,12 @@
  * carrying the state from before it, so a press holds the tile for a few
  * seconds. See `press-hold.ts`.
  *
- * ## It disables itself on hardware that has no pump
+ * ## It disables itself without HotButton recirculation
  *
- * Whether a pump is fitted is only knowable from a live `channelinfo` frame,
+ * That covers an appliance with no pump, and one whose pump the appliance
+ * runs itself (an NPE-240A2 set to Always, Intelligent or Weekly), where a
+ * press would be ignored. Whether HotButton recirculation is set is only
+ * knowable from a live `channelinfo` frame,
  * which arrives after accessories are registered. So the accessory can be
  * configured on an appliance that cannot do it, and when that turns out to be
  * the case it says so once and reports No Response from then on. Silently
@@ -39,7 +42,7 @@ import type { AccessoryInit } from './host';
 /** Hot water recirculation, as a HomeKit switch. */
 export declare class RecirculationAccessory extends BaseAccessory {
     private readonly service;
-    /** Undefined until the first frame says whether a pump is fitted. */
+    /** Undefined until the first frame says whether HotButton recirculation is set. */
     private isEquipped;
     private hasWarnedNotEquipped;
     /** A press the appliance has not confirmed yet. */

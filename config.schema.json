@@ -137,10 +137,10 @@
               "description": "A switch for the appliance's power state. Switching it off is refused unless \"Allow HomeKit to switch the appliance off\" is on."
             },
             "recirculation": {
-              "title": "Recirculation Switch",
+              "title": "HotButton Recirculation Switch",
               "type": "boolean",
               "default": false,
-              "description": "Starts the on-demand hot water recirculation pump, so hot water reaches the tap without running it first. The appliance runs the pump for a fixed period and then stops; the switch turns itself off when that happens. Only for appliances with a pump fitted and commissioned."
+              "description": "Starts the on-demand hot water recirculation pump, so hot water reaches the tap without running it first. The appliance runs the pump for a fixed period and then stops; the switch turns itself off when that happens. Only for an appliance with a recirculation pump set to HotButton."
             },
             "fault": {
               "title": "Fault Sensor",

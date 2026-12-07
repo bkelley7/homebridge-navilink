@@ -235,17 +235,17 @@ describe('the recirculation switch', () => {
       .toThrow(FakeHapStatusError)
   })
 
-  it('says once that no pump is fitted, however many frames arrive', () => {
+  it('says once that there is no HotButton recirculation, however many frames arrive', () => {
     const { built, accessory } = build({
       observation: observation({ recirculationEquipped: false }),
     })
     accessory.applyObservation(observation({ recirculationEquipped: false }), 'startup')
     accessory.applyObservation(observation({ recirculationEquipped: false }), 'push')
-    const warned = built.log.calls.filter((line) => line.includes('no recirculation pump'))
+    const warned = built.log.calls.filter((line) => line.includes('no HotButton recirculation'))
     expect(warned).toHaveLength(1)
   })
 
-  it('refuses a write before the appliance has said whether a pump is fitted', async () => {
+  it('refuses a write before the appliance has said whether HotButton recirculation is set', async () => {
     const { built } = build({ observation: undefined })
     await expect(built.service('Switch').getCharacteristic(characteristics.On).write(true))
       .rejects.toBeInstanceOf(FakeHapStatusError)

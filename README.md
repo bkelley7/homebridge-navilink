@@ -17,7 +17,7 @@ Scheduling, weekly programmes and commissioning stay in the NaviLink app, which 
 - **Hot water thermostat:** the domestic hot water setpoint, reading the actual outlet temperature
 - **Heating thermostat:** the space-heating flow temperature. This is the boiler's water temperature
 - **Power switch:** on and off, with switching *off* refused by default because it stops central heating
-- **Recirculation switch:** starts the on-demand pump, so hot water reaches the tap without running it first. Only offered where a pump is fitted
+- **Recirculation switch:** starts the on-demand pump, so hot water reaches the tap without running it first. Only offered where the appliance reports HotButton recirculation
 - **Fault sensor:** a contact sensor that opens and logs on an error code, so HomeKit can notify you
 - **Temperature sensors:** hot water in and out, heating flow and return on a boiler or combi, and the optional outdoor probe. The hot water pair and the heating pair are chosen separately
 - **Push, not polling.** A change at the wall controller or in the NaviLink app reaches HomeKit in about a second. A rejected password is never retried
@@ -42,7 +42,7 @@ Your NaviLink gateway must be connected and showing as online in the NaviLink ap
 
 ### 3. Configure
 
-**Homebridge UI** (recommended): open the plugin settings, enter your NaviLink email and password, and press **Sign in**. Every appliance on the account is listed, along with the accessories it can actually support. A recirculation switch is only offered where a pump is fitted. Tick what you want and press the Homebridge Save button.
+**Homebridge UI** (recommended): open the plugin settings, enter your NaviLink email and password, and press **Sign in**. Every appliance on the account is listed, along with the accessories it can actually support. A recirculation switch is only offered where the appliance reports HotButton recirculation. Tick what you want and press the Homebridge Save button.
 
 Or in `config.json`:
 
@@ -83,7 +83,7 @@ Any Navien appliance that the NaviLink app controls. Confirmed on an NCB-240E (f
 1. **"NaviLink rejected the email address or password."** Sign in to the NaviLink app with the same credentials. The plugin has stopped trying on purpose, so fix the password and restart Homebridge
 2. **Everything shows No Response.** Check the log for `platform disabled`, which means the configuration could not be read
 3. **The heating thermostat says it has no loop.** Your appliance reports no space-heating circuit
-4. **A recirculation switch that is not offered.** No pump is fitted, or it is not commissioned
+4. **A recirculation switch that is not offered.** The appliance reports no HotButton recirculation: no pump is fitted, or recirculation is set to something other than HotButton on the heater
 5. **`rate limited`.** The cloud rate-limits control. The plugin pauses and retries on the next press
 6. **`Circuit breaker CLOSED -> OPEN`.** Sign-in is paused; tiles stay No Response until the cloud recovers
 7. **`Boiler: not reporting`.** The cloud is up but that appliance stopped answering. Check the gateway in the NaviLink app; the tiles come back on their own with `reporting again`
