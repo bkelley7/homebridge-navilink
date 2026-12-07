@@ -22,8 +22,10 @@
  * Response, and a press sends nothing.
  *
  * The heater's Always, Intelligent and Weekly settings look identical in
- * every frame the cloud sends, so this cannot tell them apart. The toggle
- * means something only in Weekly, which the settings page says.
+ * every frame the cloud sends, and the NaviLink app shows its toggle in all
+ * three, so this cannot tell them apart. The toggle is confirmed to work in
+ * Weekly. Intelligent repeats a week it learned, so the toggle presumably
+ * means the same there; in Always it is expected to change nothing.
  *
  * ## A press is a read and a write
  *

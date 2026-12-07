@@ -59,7 +59,7 @@
     // enabled where recirculation is a pump the heater runs itself
     // (`onDemandUse: 3`), internal or external: not None or HotButton. The
     // heater's Always, Intelligent and Weekly settings cannot be told apart
-    // from the cloud.
+    // from the cloud, and the NaviLink app shows its toggle in all three.
     {
       key: 'recirculationSchedule',
       label: 'Recirculation schedule switch: on follows the weekly schedule, off recirculates always',

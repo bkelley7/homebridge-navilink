@@ -222,7 +222,7 @@ An NPE-240A2 is set, on the heater, to one of eight recirculation modes. Capture
 
 So `onDemandUse` is not a plain flag on this family: `1` is a HotButton, `3` a pump the heater runs itself, `2` none. The recirculation switch's check, `onDemandUse: 1` or `recirculationUse: 1`, therefore means a HotButton installation specifically, which matches the NHW700-199AE fixture. `recirculationUse` read `2` in all eight settings, as it does on the NCB-240E; no capture has yet shown it as `1`, so which setting gives that is not known.
 
-**Always, Intelligent and Weekly cannot be told apart.** Captured in each, `channelinfo` is identical apart from `DHWUse`, which read `1` only in the Internal Always capture, taken while water was flowing (likely a reading of the moment, not the setting), and `channelstatus` differs only in live readings. The NaviLink app shows no difference between them either.
+**Always, Intelligent and Weekly cannot be told apart.** Captured in each, `channelinfo` is identical apart from `DHWUse`, which read `1` only in the Internal Always capture, taken while water was flowing (likely a reading of the moment, not the setting), and `channelstatus` differs only in live readings. The NaviLink app shows no difference between them either: the same screens, schedule toggle included, in all three. Navien's user guide describes Intelligent as detecting hot-water use "for a week and repeat[ing] the detected cycle", which suggests a learned weekly schedule that `weeklyControl` turns on and off as it does in Weekly. Neither that, nor what `0x01000006` returns in Intelligent (the learned week, or the one set in the app), has been captured yet.
 
 ## Control
 
