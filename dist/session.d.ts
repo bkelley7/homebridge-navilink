@@ -124,12 +124,18 @@ export declare class NaviLinkSession {
     /** True after an unexpected drop, so the next connect is a recovery. */
     private liveWasDown;
     /**
-     * Set once the broker has refused the command topics, by a failure code or
+     * The optional subscriptions the broker has refused, by a failure code or
      * by dropping the connection. Every later connect, the hourly credential
      * refresh included, leaves them out, so a refusal is warned about once and
      * can never stop the session connecting twice.
      */
-    private commandTopicsRefused;
+    private readonly refusedOptional;
+    /**
+     * The last frame on a session topic. This session's own answers match two
+     * subscriptions, its own topic and the account-wide one, and the broker
+     * delivers a copy for each; the second is dropped.
+     */
+    private lastSessionFrame;
     /** True when the current wait ended because this plugin closed the socket. */
     private lastCloseWasExpected;
     /**
@@ -246,6 +252,14 @@ export declare class NaviLinkSession {
     private connectionOptions;
     private subscribeAll;
     /**
+     * {@link subscribeOptional}, once per run for each group.
+     *
+     * When the broker drops the connection over a group, this attempt fails,
+     * and the next one, a moment later with the other signature, leaves the
+     * group out.
+     */
+    private subscribeOptionalGroup;
+    /**
      * Subscribe to topics the session can do without.
      *
      * A separate SUBSCRIBE, so a refusal names these topics and nothing else,
@@ -292,14 +306,17 @@ export declare class NaviLinkSession {
     /** {@link refreshAfterCommand}, from a timer: a failure is logged, never thrown. */
     private refreshAfterCommandLogged;
     /**
-     * Drop the pending ask, and its recheck, once the gateway has answered on
-     * its prefix for a channel they cover.
+     * Drop the pending ask, and its recheck, once the gateway has answered
+     * another client for a channel they cover.
      *
-     * A gateway that does that (the NCB-240E) sends every client the answer to
-     * the app's command, so asking again would only repeat it. One that answers
-     * only the client that asked (the NPE-240A2) sends nothing here, and the ask
-     * goes ahead. Per change, not remembered: a stray frame costs one refresh,
-     * not the feature.
+     * The plugin sees that answer on the gateway prefix where the gateway
+     * answers every client (the NCB-240E), and on the app's own session topic
+     * where it answers only the client that asked (the NPE-240A2), through the
+     * account-wide subscription. Either way it already carries the state, so
+     * asking would only repeat it. A change made from another account, or with
+     * the account-wide subscription refused, shows no answer, and the ask goes
+     * ahead. Per change, not remembered: a stray frame costs one refresh, not
+     * the feature.
      */
     private cancelForeignRefresh;
     /** Ask for status on the channels another client's commands touched. */

@@ -14,7 +14,12 @@
 import { Command } from '../../src/api/protocol'
 import { buildTopics, responseTopic } from '../../src/api/topics'
 import { NaviLinkSession, type ControlSpec } from '../../src/session'
-import { CONTROL_LOCKOUT_MS, MAX_UNITS } from '../../src/settings'
+import {
+  CONTROL_LOCKOUT_MS,
+  FOREIGN_COMMAND_RECHECK_MS,
+  FOREIGN_COMMAND_REFRESH_MS,
+  MAX_UNITS,
+} from '../../src/settings'
 import type { ChannelObservation, RefreshReason, ResolvedDevice, SessionMetrics } from '../../src/types'
 import { AuthenticationError, CircuitBreakerError, ControlRejectedError } from '../../src/utils'
 import {
@@ -1133,6 +1138,68 @@ describe('a change made by another client', () => {
     await stopping
   }
 
+  it('watches every status answer sent to this account, in its own subscription', async () => {
+    const built = await ready()
+    expect(built.connection.subscribed).toContain(accountStatus)
+    expect(topics.subscriptions).not.toContain(accountStatus)
+    await built.session.stop()
+  })
+
+  it("sends nothing extra when it sees the gateway answer the app on the app's own topic, as an NPE-240A2 does", async () => {
+    // Recorded on an NPE-240A2: the gateway answers only the client that
+    // asked, so the app's answer arrives on its session topic, two to four
+    // seconds after its command, through the account-wide subscription.
+    jest.useFakeTimers({ doNotFake: ['nextTick'] })
+    const built = await ready()
+    const before = built.connection.published.length
+    const observed = built.observed.length
+
+    built.connection.deliver(topics.control, appCommand)
+    await jest.advanceTimersByTimeAsync(3_000)
+    built.connection.deliver(appAnswer, channelStatusFrame)
+    await jest.advanceTimersByTimeAsync(30_000)
+    expect(built.connection.published).toHaveLength(before)
+    expect(built.observed.length).toBe(observed + 1)
+    await stopWithFakeTimers(built)
+  })
+
+  it("reads the app's answers even with no command seen, such as its own polls", async () => {
+    const built = await ready()
+    const observed = built.observed.length
+    built.connection.deliver(appAnswer, channelStatusFrame)
+    await drain()
+    expect(built.observed.length).toBe(observed + 1)
+    await built.session.stop()
+  })
+
+  it('reads its own answer once, though it matches two subscriptions', async () => {
+    const built = await ready()
+    const observed = built.observed.length
+    const own = responseTopic({ ...IDENTITY, clientId: built.connection.options.clientId }, 'channelstatus')
+    built.connection.deliver(own, channelStatusFrame)
+    built.connection.deliver(own, channelStatusFrame)
+    await drain()
+    expect(built.observed.length).toBe(observed + 1)
+    await built.session.stop()
+  })
+
+  it('still asks when the broker refuses the account-wide subscription', async () => {
+    jest.useFakeTimers({ doNotFake: ['nextTick'] })
+    const built = await ready({
+      onConnection: (connection) => {
+        connection.refuseSubscriptions = [accountStatus]
+      },
+    })
+    expect(built.log.calls.filter((line) => line.startsWith('warn')
+      && line.includes('a change made in the NaviLink app will cost a status request'))).toHaveLength(1)
+    expect(built.connection.subscribed).toContain(`cmd/1/navilink-${MAC}/control`)
+    const before = statusRequests(built)
+    built.connection.deliver(topics.control, appCommand)
+    await jest.advanceTimersByTimeAsync(FOREIGN_COMMAND_REFRESH_MS + 500)
+    expect(statusRequests(built)).toBe(before + 1)
+    await stopWithFakeTimers(built)
+  })
+
   it('watches every command sent to the gateway, in its own subscription', async () => {
     const built = await ready()
     expect(built.connection.subscribed).toContain(`cmd/1/navilink-${MAC}/control`)
@@ -1147,7 +1214,7 @@ describe('a change made by another client', () => {
     const before = statusRequests(built)
 
     built.connection.deliver(topics.control, appCommand)
-    await jest.advanceTimersByTimeAsync(2_000)
+    await jest.advanceTimersByTimeAsync(FOREIGN_COMMAND_REFRESH_MS - 1_000)
     expect(statusRequests(built)).toBe(before)
 
     await jest.advanceTimersByTimeAsync(1_500)
@@ -1164,7 +1231,7 @@ describe('a change made by another client', () => {
       built.connection.deliver(topics.control, appCommand)
       await jest.advanceTimersByTimeAsync(1_000)
     }
-    await jest.advanceTimersByTimeAsync(5_000)
+    await jest.advanceTimersByTimeAsync(FOREIGN_COMMAND_REFRESH_MS + 1_000)
     expect(statusRequests(built)).toBe(before + 1)
     await stopWithFakeTimers(built)
   })
@@ -1177,7 +1244,7 @@ describe('a change made by another client', () => {
       clientID: 'NAVILINK-APP',
       request: { command: 0x0200_0006, control: { channelNumber: 1, weeklyControl: 2, weeklyScheduleList: [] } },
     })
-    await jest.advanceTimersByTimeAsync(4_000)
+    await jest.advanceTimersByTimeAsync(FOREIGN_COMMAND_REFRESH_MS + 1_000)
     expect(statusRequests(built)).toBe(before + 1)
     await stopWithFakeTimers(built)
   })
@@ -1188,9 +1255,9 @@ describe('a change made by another client', () => {
     const before = statusRequests(built)
 
     built.connection.deliver(topics.control, appCommand)
-    await jest.advanceTimersByTimeAsync(3_500)
+    await jest.advanceTimersByTimeAsync(FOREIGN_COMMAND_REFRESH_MS + 500)
     expect(statusRequests(built)).toBe(before + 1)
-    await jest.advanceTimersByTimeAsync(6_000)
+    await jest.advanceTimersByTimeAsync(FOREIGN_COMMAND_RECHECK_MS - 1_000)
     expect(statusRequests(built)).toBe(before + 1)
     await jest.advanceTimersByTimeAsync(1_500)
     expect(statusRequests(built)).toBe(before + 2)
@@ -1208,7 +1275,7 @@ describe('a change made by another client', () => {
     const before = statusRequests(built)
 
     // A command every two seconds, at 0, 2, 4, 6 and 8 s: each would put a
-    // three-second wait off again.
+    // five-second wait off again.
     for (let sent = 0; sent < 5; sent += 1) {
       built.connection.deliver(topics.control, appCommand)
       await jest.advanceTimersByTimeAsync(sent < 4 ? 2_000 : 1_900)
@@ -1226,7 +1293,7 @@ describe('a change made by another client', () => {
     const before = statusRequests(built)
 
     built.connection.deliver(topics.control, appCommand)
-    await jest.advanceTimersByTimeAsync(3_500)
+    await jest.advanceTimersByTimeAsync(FOREIGN_COMMAND_REFRESH_MS + 500)
     expect(statusRequests(built)).toBe(before + 1)
 
     // A second change before the first one's recheck: its own cycle asks
@@ -1241,7 +1308,7 @@ describe('a change made by another client', () => {
     jest.useFakeTimers({ doNotFake: ['nextTick'] })
     const built = await ready()
     built.connection.deliver(topics.control, appCommand)
-    await jest.advanceTimersByTimeAsync(3_500)
+    await jest.advanceTimersByTimeAsync(FOREIGN_COMMAND_REFRESH_MS + 500)
     const before = built.connection.published.length
     await stopWithFakeTimers(built)
     await jest.advanceTimersByTimeAsync(30_000)
@@ -1269,7 +1336,9 @@ describe('a change made by another client', () => {
   })
 
   const refusalWarnings = (built: Built): string[] => built.log.calls.filter((line) => line.startsWith('warn')
-    && line.includes('changes made in the NaviLink app will appear at the next status poll'))
+    && line.includes('changes made in the NaviLink app may wait for the next status poll'))
+  const accountStatus = `cmd/1/200000/100000/+/res/channelstatus`
+  const appAnswer = responseTopic({ ...IDENTITY, clientId: 'NAVILINK-APP' }, 'channelstatus')
 
   it('carries on without it when the broker refuses the command topics', async () => {
     const built = await ready({
@@ -1352,7 +1421,7 @@ describe('a change made by another client', () => {
     const before = statusRequests(built)
 
     built.connection.deliver(topics.control, appCommand)
-    await jest.advanceTimersByTimeAsync(3_500)
+    await jest.advanceTimersByTimeAsync(FOREIGN_COMMAND_REFRESH_MS + 500)
     expect(statusRequests(built)).toBe(before + 1)
     built.connection.deliverChannelStatus()
     await jest.advanceTimersByTimeAsync(30_000)
@@ -1369,8 +1438,8 @@ describe('a change made by another client', () => {
 
     built.connection.deliver(topics.control, appCommand)
     await jest.advanceTimersByTimeAsync(1_000)
-    built.connection.deliver(responseTopic(IDENTITY, 'channelstatus'), channelStatusFrame)
-    await jest.advanceTimersByTimeAsync(2_500)
+    built.connection.deliver(responseTopic({ ...IDENTITY, clientId: built.connection.options.clientId }, 'channelstatus'), channelStatusFrame)
+    await jest.advanceTimersByTimeAsync(FOREIGN_COMMAND_REFRESH_MS)
     expect(statusRequests(built)).toBe(before + 1)
     await stopWithFakeTimers(built)
   })
@@ -1385,7 +1454,7 @@ describe('a change made by another client', () => {
     const channelTwo = structuredClone(channelStatusFrame) as { response: { channelStatus: { channelNumber: number } } }
     channelTwo.response.channelStatus.channelNumber = 2
     built.connection.deliver(topics.prefixStatus, channelTwo)
-    await jest.advanceTimersByTimeAsync(2_500)
+    await jest.advanceTimersByTimeAsync(FOREIGN_COMMAND_REFRESH_MS)
     // It was read as channel 2's status: the session asked what channel 2 is.
     expect(built.log.calls.some((line) => line.includes('status before channelinfo'))).toBe(true)
     expect(statusRequests(built)).toBe(before + 1)

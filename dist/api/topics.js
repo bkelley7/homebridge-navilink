@@ -32,12 +32,36 @@
  * is what {@link GatewayTopics.commandSubscriptions} is for.
  */
 Object.defineProperty(exports, "__esModule", { value: true });
+exports.isAnswerToAnotherClient = isAnswerToAnotherClient;
 exports.responseTopic = responseTopic;
 exports.buildTopics = buildTopics;
 exports.classifyTopic = classifyTopic;
 /** Build the gateway prefix. */
 function gatewayPrefix(identity) {
     return `cmd/${identity.deviceType}/navilink-${identity.macAddress}/`;
+}
+/** The part of every session prefix this account's clients share. */
+function accountSessionsPrefix(identity) {
+    return `cmd/${identity.deviceType}/${identity.homeSeq}/${identity.userSeq}/`;
+}
+/**
+ * Whether a status frame is the gateway's answer to some other client: on
+ * the gateway prefix, or on another session topic of this account.
+ *
+ * Either one shows the gateway has already sent the state after a change, so
+ * the session need not ask for it. This session's own topic does not count:
+ * an answer to its own request says nothing about what anyone else was sent.
+ */
+function isAnswerToAnotherClient(topics, topic) {
+    if (topic === topics.prefixStatus) {
+        return true;
+    }
+    if (topic === topics.sessionStatus || !topic.startsWith(topics.accountSessions)) {
+        return false;
+    }
+    // {clientId}/res/channelstatus, and nothing deeper.
+    const rest = topic.slice(topics.accountSessions.length).split('/');
+    return rest.length === 3 && rest[0] !== '' && rest[1] === 'res' && rest[2] === 'channelstatus';
 }
 /** Build the session prefix. */
 function sessionPrefix(identity) {
@@ -56,6 +80,9 @@ function buildTopics(identity) {
         statusRequest: `${gateway}status/channelstatus`,
         control: `${gateway}control`,
         prefixStatus: `${gateway}res/channelstatus`,
+        sessionStatus: `${session}channelstatus`,
+        accountSessions: accountSessionsPrefix(identity),
+        accountStatusSubscriptions: [`${accountSessionsPrefix(identity)}+/res/channelstatus`],
         // Both filters. By the MQTT spec `control/#` also matches `control`
         // itself, but on the NaviLink broker it does not: an NPE-240A2's app
         // published power commands to `control` and a `control/#` subscriber never

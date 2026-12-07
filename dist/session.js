@@ -88,12 +88,18 @@ class NaviLinkSession {
     /** True after an unexpected drop, so the next connect is a recovery. */
     liveWasDown = false;
     /**
-     * Set once the broker has refused the command topics, by a failure code or
+     * The optional subscriptions the broker has refused, by a failure code or
      * by dropping the connection. Every later connect, the hourly credential
      * refresh included, leaves them out, so a refusal is warned about once and
      * can never stop the session connecting twice.
      */
-    commandTopicsRefused = false;
+    refusedOptional = new Set();
+    /**
+     * The last frame on a session topic. This session's own answers match two
+     * subscriptions, its own topic and the account-wide one, and the broker
+     * delivers a copy for each; the second is dropped.
+     */
+    lastSessionFrame;
     /** True when the current wait ended because this plugin closed the socket. */
     lastCloseWasExpected = false;
     /**
@@ -555,17 +561,28 @@ class NaviLinkSession {
             .flatMap((gateway) => gateway.topics.subscriptions)
             .map((topic) => ({ topic, qos: 1 }));
         await connection.subscribe(topics);
-        if (this.commandTopicsRefused) {
+        const gateways = [...this.gateways.values()];
+        await this.subscribeOptionalGroup(connection, 'sessions', [...new Set(gateways.flatMap((gateway) => gateway.topics.accountStatusSubscriptions))], 'a change made in the NaviLink app will cost a status request');
+        await this.subscribeOptionalGroup(connection, 'commands', gateways.flatMap((gateway) => gateway.topics.commandSubscriptions), 'changes made in the NaviLink app may wait for the next status poll');
+    }
+    /**
+     * {@link subscribeOptional}, once per run for each group.
+     *
+     * When the broker drops the connection over a group, this attempt fails,
+     * and the next one, a moment later with the other signature, leaves the
+     * group out.
+     */
+    async subscribeOptionalGroup(connection, group, topics, consequence) {
+        if (this.refusedOptional.has(group)) {
             return;
         }
         try {
-            const granted = await this.subscribeOptional(connection, [...this.gateways.values()].flatMap((gateway) => gateway.topics.commandSubscriptions), 'changes made in the NaviLink app will appear at the next status poll');
-            this.commandTopicsRefused = !granted;
+            if (!await this.subscribeOptional(connection, topics, consequence)) {
+                this.refusedOptional.add(group);
+            }
         }
         catch (error) {
-            // The broker dropped the connection over them. This attempt fails, and
-            // the next one, a moment later with the other signature, leaves them out.
-            this.commandTopicsRefused = true;
+            this.refusedOptional.add(group);
             throw error;
         }
     }
@@ -701,12 +718,19 @@ class NaviLinkSession {
         if (gateway === undefined) {
             return;
         }
+        if (topic.startsWith(gateway.topics.accountSessions)) {
+            const last = this.lastSessionFrame;
+            if (last !== undefined && last.topic === topic && last.payload === payload) {
+                return;
+            }
+            this.lastSessionFrame = { topic, payload };
+        }
         switch (kind) {
             case 'channelinfo':
                 this.handleChannelInfo(gateway, frame);
                 return;
             case 'channelstatus':
-                this.handleChannelStatus(gateway, frame, topic === gateway.topics.prefixStatus);
+                this.handleChannelStatus(gateway, frame, (0, topics_1.isAnswerToAnotherClient)(gateway.topics, topic));
                 return;
             case 'controlfail':
                 this.handleControlFailure(gateway, frame);
@@ -806,14 +830,17 @@ class NaviLinkSession {
         });
     }
     /**
-     * Drop the pending ask, and its recheck, once the gateway has answered on
-     * its prefix for a channel they cover.
+     * Drop the pending ask, and its recheck, once the gateway has answered
+     * another client for a channel they cover.
      *
-     * A gateway that does that (the NCB-240E) sends every client the answer to
-     * the app's command, so asking again would only repeat it. One that answers
-     * only the client that asked (the NPE-240A2) sends nothing here, and the ask
-     * goes ahead. Per change, not remembered: a stray frame costs one refresh,
-     * not the feature.
+     * The plugin sees that answer on the gateway prefix where the gateway
+     * answers every client (the NCB-240E), and on the app's own session topic
+     * where it answers only the client that asked (the NPE-240A2), through the
+     * account-wide subscription. Either way it already carries the state, so
+     * asking would only repeat it. A change made from another account, or with
+     * the account-wide subscription refused, shows no answer, and the ask goes
+     * ahead. Per change, not remembered: a stray frame costs one refresh, not
+     * the feature.
      */
     cancelForeignRefresh(gateway, channelNumber) {
         const covers = (channels) => channels === 'all' || channels.has(channelNumber);
@@ -886,12 +913,12 @@ class NaviLinkSession {
             this.log.debug(`status requests failed: ${(0, utils_1.describeError)(error)}`);
         });
     }
-    handleChannelStatus(gateway, frame, onPrefix = false) {
+    handleChannelStatus(gateway, frame, toAnotherClient = false) {
         const status = (0, channel_1.parseChannelStatus)(frame);
         if (status === undefined) {
             return;
         }
-        if (onPrefix) {
+        if (toAnotherClient) {
             this.cancelForeignRefresh(gateway, status.channelNumber);
         }
         const info = gateway.infoByChannel.get(status.channelNumber);

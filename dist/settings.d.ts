@@ -197,8 +197,12 @@ export declare const CONTROL_RATE_LIMIT_MS = 1000;
  * once: the app sends bursts, and an appliance's first frame after a change
  * has been seen carrying the old value. Every command in the window resets
  * it, so a burst is answered once, after its last command.
+ *
+ * Five seconds, because the gateway's own answer to the app usually arrives
+ * within four (two to four seconds on an NPE-240A2), and when the plugin sees
+ * that answer it does not need to ask at all.
  */
-export declare const FOREIGN_COMMAND_REFRESH_MS = 3000;
+export declare const FOREIGN_COMMAND_REFRESH_MS = 5000;
 /**
  * The longest a burst of another client's commands can put that ask off.
  *
@@ -214,7 +218,7 @@ export declare const FOREIGN_COMMAND_MAX_WAIT_MS = 10000;
  * command in all, the same window a switch holds a press for
  * (`SWITCH_SETTLE_MS`).
  */
-export declare const FOREIGN_COMMAND_RECHECK_MS = 7000;
+export declare const FOREIGN_COMMAND_RECHECK_MS = 5000;
 /**
  * The `failCode` meaning "you sent that too soon after the last one".
  *

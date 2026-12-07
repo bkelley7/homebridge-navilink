@@ -57,6 +57,24 @@ export interface GatewayTopics {
      * answers every client, so the session need not ask itself.
      */
     prefixStatus: string;
+    /** This session's own status answer topic. */
+    sessionStatus: string;
+    /**
+     * The start of every session topic on this account,
+     * `cmd/{deviceType}/{homeSeq}/{userSeq}/`. A status answer under it on any
+     * client's topic but this one's is the gateway answering someone else.
+     */
+    accountSessions: string;
+    /**
+     * Every status answer the gateway sends any client signed in to this
+     * account, the NaviLink app included. On a gateway that answers only the
+     * client that asked, this is how the app's answers reach the plugin without
+     * asking itself. Subscribed separately, like
+     * {@link commandSubscriptions}, because a policy that refused it must not
+     * stop the session. Status only: another client's `controlfail` is about
+     * its command, not this plugin's.
+     */
+    accountStatusSubscriptions: readonly string[];
     /** Everything to subscribe to, in one list. */
     subscriptions: readonly string[];
     /**
@@ -80,6 +98,15 @@ export interface GatewayTopics {
  * rather than logged as a fault on every arrival.
  */
 export type FrameKind = 'channelinfo' | 'channelstatus' | 'controlfail' | 'connection' | 'command' | 'other';
+/**
+ * Whether a status frame is the gateway's answer to some other client: on
+ * the gateway prefix, or on another session topic of this account.
+ *
+ * Either one shows the gateway has already sent the state after a change, so
+ * the session need not ask for it. This session's own topic does not count:
+ * an answer to its own request says nothing about what anyone else was sent.
+ */
+export declare function isAnswerToAnotherClient(topics: GatewayTopics, topic: string): boolean;
 /** The response topic a request nominates for its answer. */
 export declare function responseTopic(identity: TopicIdentity, kind: FrameKind): string;
 /** Build every topic one session needs for one gateway. */

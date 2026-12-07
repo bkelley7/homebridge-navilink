@@ -10,6 +10,8 @@ Recorded responses from real installations, with every identifying value replace
 | `ncb-240e.channelstatus.json` | The same appliance, idle: hot water enabled, space heating enabled, nothing firing |
 | `nhw700-199ae.channelinfo.json` | An NHW700-199AE tankless water heater (family NPN, `unitType: 9`), gateway firmware 4352. From a user's redacted bug report |
 | `nhw700-199ae.channelstatus.json` | The same appliance, idle, with hot water at 113 °F out and 92 °F in |
+| `npe-240a2.app-change.json` | Not frames but a log of them: what four listeners on an NPE-240A2's gateway received while the NaviLink app was opened and used to change power, setpoint and the schedule toggle. Topics, `clientID`, command, mode, and the few status fields that show the change; times are seconds from the start |
+| `npe-240a2.app-change-announce.json` | The same, for a setpoint change made after the first listener announced `app-connection` status 1 |
 
 The NCB-240E is worth describing, because several of its readings are only meaningful in context. It has **no recirculation pump** (`onDemandUse` and `recirculationUse` both read `2`) and **no outdoor sensor** (`outdoorTemperature` reads `0`), which is what makes it the right fixture for testing that absent hardware is detected rather than reported as zero. It reports in **Fahrenheit** (`temperatureType: 2`), which is the harder of the two scales to convert for HomeKit.
 
@@ -26,6 +28,7 @@ Every fixture uses the same substitutions, which are the ones the documentation 
 | Home sequence number | `200000` |
 | Device name | `Zone One` |
 | Email address | `someone@example.com` |
+| Another client's `clientID` (a UUID) | `navilink-app-client`, or `listener-a` to `listener-d` for the recording's own listeners: not hex, so no part of one can pass for a MAC |
 
 **A raw capture must never be committed.** It carries the gateway MAC, which is the appliance's address in every MQTT topic, so it is a capability as well as an identifier. From `device/info` it also carries the installation's street address and coordinates. `scripts/capture-fixture.js` writes to `tests/fixtures/raw/`, which is git-ignored, and `scripts/pseudonymise.js` rewrites a capture and then proves that no mapped value survived.
 

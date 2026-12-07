@@ -59,6 +59,24 @@ export interface GatewayTopics {
    * answers every client, so the session need not ask itself.
    */
   prefixStatus: string
+  /** This session's own status answer topic. */
+  sessionStatus: string
+  /**
+   * The start of every session topic on this account,
+   * `cmd/{deviceType}/{homeSeq}/{userSeq}/`. A status answer under it on any
+   * client's topic but this one's is the gateway answering someone else.
+   */
+  accountSessions: string
+  /**
+   * Every status answer the gateway sends any client signed in to this
+   * account, the NaviLink app included. On a gateway that answers only the
+   * client that asked, this is how the app's answers reach the plugin without
+   * asking itself. Subscribed separately, like
+   * {@link commandSubscriptions}, because a policy that refused it must not
+   * stop the session. Status only: another client's `controlfail` is about
+   * its command, not this plugin's.
+   */
+  accountStatusSubscriptions: readonly string[]
   /** Everything to subscribe to, in one list. */
   subscriptions: readonly string[]
   /**
@@ -95,6 +113,31 @@ function gatewayPrefix(identity: TopicIdentity): string {
   return `cmd/${identity.deviceType}/navilink-${identity.macAddress}/`
 }
 
+/** The part of every session prefix this account's clients share. */
+function accountSessionsPrefix(identity: TopicIdentity): string {
+  return `cmd/${identity.deviceType}/${identity.homeSeq}/${identity.userSeq}/`
+}
+
+/**
+ * Whether a status frame is the gateway's answer to some other client: on
+ * the gateway prefix, or on another session topic of this account.
+ *
+ * Either one shows the gateway has already sent the state after a change, so
+ * the session need not ask for it. This session's own topic does not count:
+ * an answer to its own request says nothing about what anyone else was sent.
+ */
+export function isAnswerToAnotherClient(topics: GatewayTopics, topic: string): boolean {
+  if (topic === topics.prefixStatus) {
+    return true
+  }
+  if (topic === topics.sessionStatus || !topic.startsWith(topics.accountSessions)) {
+    return false
+  }
+  // {clientId}/res/channelstatus, and nothing deeper.
+  const rest = topic.slice(topics.accountSessions.length).split('/')
+  return rest.length === 3 && rest[0] !== '' && rest[1] === 'res' && rest[2] === 'channelstatus'
+}
+
 /** Build the session prefix. */
 function sessionPrefix(identity: TopicIdentity): string {
   return `cmd/${identity.deviceType}/${identity.homeSeq}/${identity.userSeq}/${identity.clientId}/res/`
@@ -114,6 +157,9 @@ export function buildTopics(identity: TopicIdentity): GatewayTopics {
     statusRequest: `${gateway}status/channelstatus`,
     control: `${gateway}control`,
     prefixStatus: `${gateway}res/channelstatus`,
+    sessionStatus: `${session}channelstatus`,
+    accountSessions: accountSessionsPrefix(identity),
+    accountStatusSubscriptions: [`${accountSessionsPrefix(identity)}+/res/channelstatus`],
     // Both filters. By the MQTT spec `control/#` also matches `control`
     // itself, but on the NaviLink broker it does not: an NPE-240A2's app
     // published power commands to `control` and a `control/#` subscriber never

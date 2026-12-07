@@ -13,6 +13,7 @@
 import {
   buildTopics,
   classifyTopic,
+  isAnswerToAnotherClient,
   responseTopic,
   type FrameKind,
   type TopicIdentity,
@@ -119,6 +120,28 @@ describe('the command watch', () => {
     expect(topics.commandSubscriptions).toEqual([`${GATEWAY}control`, `${GATEWAY}control/#`])
     expect(topics.subscriptions).not.toContain(`${GATEWAY}control`)
     expect(topics.subscriptions).not.toContain(`${GATEWAY}control/#`)
+  })
+})
+
+describe('the account-wide status watch', () => {
+  const topics = buildTopics(identity)
+
+  it('covers every client session on this account, status only, kept out of the required subscriptions', () => {
+    expect(topics.accountStatusSubscriptions).toEqual(['cmd/1/200000/100000/+/res/channelstatus'])
+    expect(topics.subscriptions).not.toContain('cmd/1/200000/100000/+/res/channelstatus')
+  })
+
+  it.each([
+    ['the gateway prefix', `${GATEWAY}res/channelstatus`, true],
+    ["the app's session topic", 'cmd/1/200000/100000/NAVILINK-APP/res/channelstatus', true],
+    ["this session's own topic", `${SESSION}channelstatus`, false],
+    ['another account', 'cmd/1/200000/999999/NAVILINK-APP/res/channelstatus', false],
+    ['another home', 'cmd/1/999999/100000/NAVILINK-APP/res/channelstatus', false],
+    ['a deeper topic', 'cmd/1/200000/100000/NAVILINK-APP/res/channelstatus/extra', false],
+    ['an empty client', 'cmd/1/200000/100000//res/channelstatus', false],
+    ["another client's channelinfo", 'cmd/1/200000/100000/NAVILINK-APP/res/channelinfo', false],
+  ])('counts a status frame on %s as the gateway answering someone else: %s', (_name, topic, expected) => {
+    expect(isAnswerToAnotherClient(topics, topic)).toBe(expected)
   })
 })
 
