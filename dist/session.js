@@ -110,7 +110,8 @@ class NaviLinkSession {
      * The optional subscriptions the broker has refused, by a failure code or
      * by dropping the connection. Every later connect, the hourly credential
      * refresh included, leaves them out, so a refusal is warned about once and
-     * can never stop the session connecting twice.
+     * can never stop the session connecting twice. A SUBSCRIBE that simply went
+     * unanswered is not a refusal, and is asked again on the next connect.
      */
     refusedOptional = new Set();
     /**
@@ -134,6 +135,8 @@ class NaviLinkSession {
      * Gateways whose schedule topics the broker refused, by a failure code or
      * by dropping the connection. Not asked for again until a restart, so one
      * refusal is one warning and one gateway's refusal leaves the others alone.
+     * A SUBSCRIBE that went unanswered is not a refusal: it is asked again on
+     * the next connect.
      */
     scheduleRefused = new Set();
     /** Schedule presses waiting to be written, per gateway MAC. */
@@ -830,10 +833,11 @@ class NaviLinkSession {
                 continue;
             }
             try {
-                if (await this.subscribeOptional(connection, gateway.topics.scheduleSubscriptions, `${this.nameFor(mac)}: recirculation schedule unavailable`)) {
+                const outcome = await this.subscribeOptional(connection, gateway.topics.scheduleSubscriptions, `${this.nameFor(mac)}: recirculation schedule unavailable`);
+                if (outcome === 'granted') {
                     this.scheduleSubscribed.add(mac);
                 }
-                else {
+                else if (outcome === 'refused') {
                     this.scheduleRefused.add(mac);
                 }
             }
@@ -855,7 +859,7 @@ class NaviLinkSession {
             return;
         }
         try {
-            if (!await this.subscribeOptional(connection, topics, consequence)) {
+            if (await this.subscribeOptional(connection, topics, consequence) === 'refused') {
                 this.refusedOptional.add(group);
             }
         }
@@ -868,25 +872,35 @@ class NaviLinkSession {
      * Subscribe to topics the session can do without.
      *
      * A separate SUBSCRIBE, so a refusal names these topics and nothing else,
-     * and not fatal, unlike the status topics. Returns whether it was granted.
-     * A refusal that took the connection down is warned about the same way and
+     * and not fatal, unlike the status topics.
+     *
+     * Returns `refused` only for a failure code: the broker's policy, which a
+     * reconnect will not change. A SUBSCRIBE that was not acknowledged in time
+     * on a connection that is still up returns `unanswered`; the topics go
+     * without for this connection and are asked for again on the next. A
+     * refusal that took the connection down is warned about the same way and
      * then rethrown, because this connection cannot carry on; the caller makes
      * sure the next one does not ask again.
      */
     async subscribeOptional(connection, topics, consequence) {
         if (topics.length === 0) {
-            return false;
+            return 'unanswered';
         }
         try {
             await connection.subscribe(topics.map((topic) => ({ topic, qos: 1 })));
-            return true;
+            return 'granted';
         }
         catch (error) {
-            this.log.warn(`${(0, utils_1.describeError)(error)}; ${consequence}`);
             if (!connection.isConnected) {
+                this.log.warn(`${(0, utils_1.describeError)(error)}; ${consequence}`);
                 throw error;
             }
-            return false;
+            if (error instanceof utils_1.ProtocolError) {
+                this.log.warn(`${(0, utils_1.describeError)(error)}; ${consequence}`);
+                return 'refused';
+            }
+            this.log.warn(`${(0, utils_1.describeError)(error)}; ${consequence} until the next connect`);
+            return 'unanswered';
         }
     }
     handleConnectionClosed(from, error) {
@@ -1040,8 +1054,9 @@ class NaviLinkSession {
             }
         }
         // A session topic carries no MAC, but an answer names its appliance. The
-        // schedule answer arrives only there, so on an account with several
-        // gateways this is the only way to tell whose it is. A frame that names
+        // account-wide subscription receives the app's answers for every gateway
+        // of this type in the home, configured here or not, and the schedule
+        // answer arrives only on a session topic. So a frame that names
         // an appliance this plugin does not drive is nobody's here.
         const named = (0, utils_1.asNonEmptyString)((0, utils_1.asRecord)((0, utils_1.asRecord)(frame)?.response)?.macAddress)?.toLowerCase();
         if (named !== undefined) {
