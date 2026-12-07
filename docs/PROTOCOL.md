@@ -172,7 +172,7 @@ So the plugin requires three things to agree before it exposes a heating thermos
 | `avgSupplyTemp`, `avgReturnTemp` | Heating flow and return |
 | `powerStatus`, `heatStatus` | Power, and whether space heating is enabled. `heatStatus` is not a burner-firing signal; no field on the verified frame distinguishes "heating is on" from "the burner is firing" |
 | `onDemandUseFlag` | Recirculation running now |
-| `weeklyControl` | Recirculation follows the weekly schedule (`1`) or runs all the time (`2`): the NaviLink app's schedule toggle. Confirmed on an NPE-240A2 by flipping it and diffing captures. Reported in every recirculation setting, None and HotButton included |
+| `weeklyControl` | On an NPE-240A2, the NaviLink app's schedule toggle: recirculation follows the weekly schedule (`1`) or runs all the time (`2`). Confirmed there by flipping it and diffing captures, and reported in every recirculation setting, None and HotButton included. The NCB-240E and NHW700-199AE report `2` with no scheduled pump, so on other appliances it may mean nothing |
 | `errorCode`, `subErrorCode` | Per unit, inside `unitInfo.unitStatusList` |
 
 Note that `avg*` fields are the channel average across units, while `current*` inside each unit entry is that unit's own reading. On a single-unit NCB-240E they agreed while it was idle. While it was firing, the averages sent the 32 placeholder and the unit entry sent real readings, so the plugin falls back to the unit's reading when an average is missing or a placeholder.
@@ -188,9 +188,9 @@ An NPE-240A2 is set, on the heater, to one of eight recirculation modes. Capture
 | External: Always, Intelligent or Weekly | 3 | 2 |
 | External: HotButton | 1 | 0 |
 
-So `onDemandUse` is not a plain flag on this family: `1` is a HotButton, `3` a pump the heater runs itself, `2` none. The recirculation switch's check, `onDemandUse: 1`, therefore means a HotButton installation specifically, which matches the NHW700-199AE fixture.
+So `onDemandUse` is not a plain flag on this family: `1` is a HotButton, `3` a pump the heater runs itself, `2` none. The recirculation switch's check, `onDemandUse: 1` or `recirculationUse: 1`, therefore means a HotButton installation specifically, which matches the NHW700-199AE fixture. `recirculationUse` read `2` in all eight settings, as it does on the NCB-240E; no capture has yet shown it as `1`, so which setting gives that is not known.
 
-**Always, Intelligent and Weekly cannot be told apart.** Captured in each, `channelinfo` is identical apart from `DHWUse`, which read `1` only in the Internal Always capture, taken while water was flowing, and `channelstatus` differs only in live readings. The NaviLink app shows no difference between them either.
+**Always, Intelligent and Weekly cannot be told apart.** Captured in each, `channelinfo` is identical apart from `DHWUse`, which read `1` only in the Internal Always capture, taken while water was flowing (likely a reading of the moment, not the setting), and `channelstatus` differs only in live readings. The NaviLink app shows no difference between them either.
 
 ## Control
 

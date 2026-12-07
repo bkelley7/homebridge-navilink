@@ -54,7 +54,7 @@
     { key: 'dhw', label: 'Hot water thermostat', requires: 'dhw' },
     { key: 'heating', label: 'Heating thermostat', requires: 'heating' },
     { key: 'power', label: 'Power switch' },
-    { key: 'recirculation', label: 'On-demand Recirculation switch (Hot Button)', requires: 'recirculation' },
+    { key: 'recirculation', label: 'HotButton recirculation switch', requires: 'recirculation' },
     { key: 'fault', label: 'Fault sensor' },
     { key: 'dhwSensors', label: 'Hot water temperature sensors (in, out)' },
     {
@@ -86,7 +86,7 @@
     dhw: 'this appliance does not heat domestic hot water',
     heating: 'this appliance has no space-heating loop',
     heatingSensors: 'this appliance has no space-heating loop',
-    recirculation: 'recirculation is not set to HotButton on the heater',
+    recirculation: 'this appliance does not report HotButton recirculation',
     outdoorSensor: 'no outdoor sensor is fitted',
   }
 

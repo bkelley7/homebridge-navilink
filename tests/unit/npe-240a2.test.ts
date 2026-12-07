@@ -54,8 +54,10 @@ describe('a recorded NPE-240A2', () => {
   })
 
   it('reports the NaviLink app\'s schedule toggle as weeklyControl: 1 on, 2 off', () => {
-    // Recorded by flipping the app's scheduled-recirculation toggle and
-    // diffing two status frames: nothing else changed.
+    // Recorded minutes apart in one session by flipping the app's
+    // scheduled-recirculation toggle. Apart from weeklyControl, the two status
+    // frames differ only in live readings: RSSI and the inlet and outlet
+    // temperatures.
     expect(status.raw.weeklyControl).toBe(1)
     expect(parseChannelStatus(scheduleOffStatusFrame)!.raw.weeklyControl).toBe(2)
   })
