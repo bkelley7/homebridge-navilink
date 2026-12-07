@@ -91,7 +91,8 @@ class NaviLinkSession {
      * The optional subscriptions the broker has refused, by a failure code or
      * by dropping the connection. Every later connect, the hourly credential
      * refresh included, leaves them out, so a refusal is warned about once and
-     * can never stop the session connecting twice.
+     * can never stop the session connecting twice. A SUBSCRIBE that simply went
+     * unanswered is not a refusal, and is asked again on the next connect.
      */
     refusedOptional = new Set();
     /**
@@ -577,7 +578,7 @@ class NaviLinkSession {
             return;
         }
         try {
-            if (!await this.subscribeOptional(connection, topics, consequence)) {
+            if (await this.subscribeOptional(connection, topics, consequence) === 'refused') {
                 this.refusedOptional.add(group);
             }
         }
@@ -590,25 +591,35 @@ class NaviLinkSession {
      * Subscribe to topics the session can do without.
      *
      * A separate SUBSCRIBE, so a refusal names these topics and nothing else,
-     * and not fatal, unlike the status topics. Returns whether it was granted.
-     * A refusal that took the connection down is warned about the same way and
+     * and not fatal, unlike the status topics.
+     *
+     * Returns `refused` only for a failure code: the broker's policy, which a
+     * reconnect will not change. A SUBSCRIBE that was not acknowledged in time
+     * on a connection that is still up returns `unanswered`; the topics go
+     * without for this connection and are asked for again on the next. A
+     * refusal that took the connection down is warned about the same way and
      * then rethrown, because this connection cannot carry on; the caller makes
      * sure the next one does not ask again.
      */
     async subscribeOptional(connection, topics, consequence) {
         if (topics.length === 0) {
-            return false;
+            return 'unanswered';
         }
         try {
             await connection.subscribe(topics.map((topic) => ({ topic, qos: 1 })));
-            return true;
+            return 'granted';
         }
         catch (error) {
-            this.log.warn(`${(0, utils_1.describeError)(error)}; ${consequence}`);
             if (!connection.isConnected) {
+                this.log.warn(`${(0, utils_1.describeError)(error)}; ${consequence}`);
                 throw error;
             }
-            return false;
+            if (error instanceof utils_1.ProtocolError) {
+                this.log.warn(`${(0, utils_1.describeError)(error)}; ${consequence}`);
+                return 'refused';
+            }
+            this.log.warn(`${(0, utils_1.describeError)(error)}; ${consequence} until the next connect`);
+            return 'unanswered';
         }
     }
     handleConnectionClosed(from, error) {
@@ -714,7 +725,7 @@ class NaviLinkSession {
             this.log.debug(`ignoring a ${kind} frame that is not JSON`);
             return;
         }
-        const gateway = this.gatewayForTopic(topic);
+        const gateway = this.gatewayFor(topic, frame);
         if (gateway === undefined) {
             return;
         }
@@ -751,11 +762,24 @@ class NaviLinkSession {
      * request: the NaviLink app on a phone, or the wall controller. That is how
      * a setpoint changed elsewhere reaches HomeKit without being asked for.
      */
-    gatewayForTopic(topic) {
+    gatewayFor(topic, frame) {
         for (const [mac, gateway] of this.gateways) {
             if (topic.includes(`navilink-${mac}`)) {
                 return gateway;
             }
+        }
+        // A session topic carries no MAC, but an answer names its appliance. The
+        // account-wide subscription receives the app's answers for every gateway
+        // of this type in the home, configured here or not, so a frame that names
+        // an appliance this plugin does not drive is nobody's here.
+        const named = (0, utils_1.asNonEmptyString)((0, utils_1.asRecord)((0, utils_1.asRecord)(frame)?.response)?.macAddress)?.toLowerCase();
+        if (named !== undefined) {
+            for (const [mac, gateway] of this.gateways) {
+                if (mac.toLowerCase() === named) {
+                    return gateway;
+                }
+            }
+            return undefined;
         }
         // A session-prefix topic carries no MAC. With one gateway there is no
         // ambiguity; with several the frame is dropped rather than attributed to

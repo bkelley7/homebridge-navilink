@@ -127,7 +127,8 @@ export declare class NaviLinkSession {
      * The optional subscriptions the broker has refused, by a failure code or
      * by dropping the connection. Every later connect, the hourly credential
      * refresh included, leaves them out, so a refusal is warned about once and
-     * can never stop the session connecting twice.
+     * can never stop the session connecting twice. A SUBSCRIBE that simply went
+     * unanswered is not a refusal, and is asked again on the next connect.
      */
     private readonly refusedOptional;
     /**
@@ -263,8 +264,13 @@ export declare class NaviLinkSession {
      * Subscribe to topics the session can do without.
      *
      * A separate SUBSCRIBE, so a refusal names these topics and nothing else,
-     * and not fatal, unlike the status topics. Returns whether it was granted.
-     * A refusal that took the connection down is warned about the same way and
+     * and not fatal, unlike the status topics.
+     *
+     * Returns `refused` only for a failure code: the broker's policy, which a
+     * reconnect will not change. A SUBSCRIBE that was not acknowledged in time
+     * on a connection that is still up returns `unanswered`; the topics go
+     * without for this connection and are asked for again on the next. A
+     * refusal that took the connection down is warned about the same way and
      * then rethrown, because this connection cannot carry on; the caller makes
      * sure the next one does not ask again.
      */
@@ -290,7 +296,7 @@ export declare class NaviLinkSession {
      * request: the NaviLink app on a phone, or the wall controller. That is how
      * a setpoint changed elsewhere reaches HomeKit without being asked for.
      */
-    private gatewayForTopic;
+    private gatewayFor;
     /**
      * A command some client sent this gateway, seen on its control topic.
      *

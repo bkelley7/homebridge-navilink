@@ -17,7 +17,7 @@
  */
 
 import type { MqttConnection, MqttConnectionOptions, MqttMessage } from '../../src/api/mqtt'
-import { ConnectionError } from '../../src/utils/errors'
+import { ConnectionError, ProtocolError } from '../../src/utils/errors'
 import { FAKE_ASIA_KEY } from './secrets'
 import type { ListedDevice, NaviLinkRest, NaviLinkSessionTokens } from '../../src/api/rest'
 import { CircuitState, type CircuitBreakerStatus } from '../../src/api/circuit-breaker'
@@ -72,6 +72,12 @@ export class FakeConnection {
    */
   dropOnSubscriptions: string[] = []
 
+  /**
+   * Topics whose SUBSCRIBE is never acknowledged. The subscribe rejects as
+   * the real one does on its timer, and the connection stays up.
+   */
+  unansweredSubscriptions: string[] = []
+
   private messageHandler: ((message: MqttMessage) => void) | undefined
 
   private closeHandler: ((error: Error) => void) | undefined
@@ -100,9 +106,12 @@ export class FakeConnection {
       this.isConnected = false
       return Promise.reject(new Error('NaviLink broker closed the connection (code 1006)'))
     }
+    if (subscriptions.some((entry) => this.unansweredSubscriptions.includes(entry.topic))) {
+      return Promise.reject(new ConnectionError('the broker did not acknowledge SUBSCRIBE within 10000ms'))
+    }
     const refused = subscriptions.filter((entry) => this.refuseSubscriptions.includes(entry.topic))
     if (refused.length > 0) {
-      return Promise.reject(new Error(`the broker refused ${refused.length} subscription(s)`))
+      return Promise.reject(new ProtocolError(`the broker refused ${refused.length} subscription(s)`))
     }
     this.subscribed.push(...subscriptions.map((entry) => entry.topic))
     return Promise.resolve()

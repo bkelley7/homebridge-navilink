@@ -87,7 +87,7 @@ The plugin subscribes to all seven `res/` and `connection` topics, and separatel
 
 Every request nominates a session-prefix response topic. Measured against an NCB-240E, the answers arrived on the **gateway** prefix instead. A client that subscribed only to its nominated topic would connect, subscribe, and then wait forever.
 
-The gateway prefix carries no client identity, so every client watching an appliance sees every answer, including answers to the NaviLink app's requests. That is how a setpoint changed **in the NaviLink app or at the wall controller** reaches HomeKit in about a second without being polled for. On an account with one gateway, a session-prefix frame is attributed to that gateway. With several, it is dropped, because the gateway prefix carries the same answer with the MAC in it.
+The gateway prefix carries no client identity, so every client watching an appliance sees every answer, including answers to the NaviLink app's requests. That is how a setpoint changed **in the NaviLink app or at the wall controller** reaches HomeKit in about a second without being polled for. A session-prefix topic carries no MAC, but an answer names its appliance in `response.macAddress`, and the plugin goes by that: the account-wide subscription receives the app's answers for every gateway of the type in the home, including one not configured here, and a frame naming an appliance the plugin does not drive is dropped. A frame that names none is attributed to the gateway when only one is configured, and dropped when there are several.
 
 ### Not every gateway answers on its prefix
 
@@ -112,7 +112,7 @@ A status frame for the commanded channel that the gateway sent another client, o
 
 **Announcing did not help.** The plugin registers an `app-connection` will with `status: 0` and never announces `status: 1`. `tests/fixtures/npe-240a2.app-change-announce.json` records a listener that published `status: 1` first: the gateway still answered only the app, on the app's topic, and sent nothing to the announcing client or on its prefix.
 
-Both subscriptions are separate and not fatal. A policy that refused one would lose only that, with a warning saying what it costs. A broker that answered the refusal by dropping the connection, not with a failure code, would fail that one attempt; the plugin's second attempt, a moment later, leaves the refused topics out. Either way the warning appears once, and the plugin does not ask for them again until Homebridge restarts.
+Both subscriptions are separate and not fatal. A policy that refused one would lose only that, with a warning saying what it costs. A broker that answered the refusal by dropping the connection, not with a failure code, would fail that one attempt; the plugin's second attempt, a moment later, leaves the refused topics out. Either way the warning appears once, and the plugin does not ask for them again until Homebridge restarts. A SUBSCRIBE that is simply not acknowledged in time is not a refusal: the plugin goes without those topics on that connection, says so, and asks again on the next connect.
 
 With other clients' frames arriving, a request can end in the same segment as an answer. Answers are therefore recognised only directly under `res/`; anything under `control` is a command, never an answer.
 

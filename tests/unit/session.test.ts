@@ -1172,6 +1172,27 @@ describe('a change made by another client', () => {
     await built.session.stop()
   })
 
+  it("ignores the app's answer for another gateway on the account, which this plugin does not drive", async () => {
+    // The account-wide subscription receives the app's answers for every
+    // gateway of this type in the home, on session topics that carry no MAC.
+    // The frame names its appliance, and this one is not configured here.
+    const built = await ready()
+    const observed = built.observed.length
+    const other = structuredClone(channelStatusFrame) as typeof channelStatusFrame
+    other.response.macAddress = 'f0e1d2c3b4a5'
+    other.response.channelStatus.channel.DHWSettingTemp = 100
+    built.connection.deliver(appAnswer, other)
+    await drain()
+    expect(built.observed.length).toBe(observed)
+    expect(built.log.calls.some((line) => line.startsWith('warn'))).toBe(false)
+
+    // The app's answer for this gateway still counts.
+    built.connection.deliver(appAnswer, channelStatusFrame)
+    await drain()
+    expect(built.observed.length).toBe(observed + 1)
+    await built.session.stop()
+  })
+
   it('reads its own answer once, though it matches two subscriptions', async () => {
     const built = await ready()
     const observed = built.observed.length
@@ -1367,6 +1388,36 @@ describe('a change made by another client', () => {
     expect(built.connection.isConnected).toBe(true)
     expect(built.connection.subscribed).not.toContain(`cmd/1/navilink-${MAC}/control`)
     expect(refusalWarnings(built)).toHaveLength(1)
+    await stopWithFakeTimers(built)
+  })
+
+  it('asks again on the next connect after a SUBSCRIBE that went unanswered', async () => {
+    // A timeout is not the broker's policy. Taking it for a refusal would
+    // turn the feature off until Homebridge restarts.
+    jest.useFakeTimers({ doNotFake: ['nextTick'] })
+    const connections: FakeConnection[] = []
+    const built = await ready({
+      onConnection: (connection) => {
+        if (connections.length === 0) {
+          connection.unansweredSubscriptions = [accountStatus]
+        }
+        connections.push(connection)
+      },
+    })
+    const timeoutWarnings = (): string[] => built.log.calls.filter((line) => line.startsWith('warn')
+      && line.includes('a change made in the NaviLink app will cost a status request until the next connect'))
+    expect(timeoutWarnings()).toHaveLength(1)
+    expect(built.connection.subscribed).not.toContain(accountStatus)
+    // The command topics, asked for after it, are still subscribed.
+    expect(built.connection.subscribed).toContain(`cmd/1/navilink-${MAC}/control`)
+
+    built.connection.drop()
+    await drain()
+    await jest.advanceTimersByTimeAsync(600_000)
+    expect(connections.length).toBeGreaterThan(1)
+    expect(built.connection.isConnected).toBe(true)
+    expect(built.connection.subscribed).toContain(accountStatus)
+    expect(timeoutWarnings()).toHaveLength(1)
     await stopWithFakeTimers(built)
   })
 
